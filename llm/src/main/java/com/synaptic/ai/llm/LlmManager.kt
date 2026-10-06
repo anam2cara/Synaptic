@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import com.synaptic.ai.diagnostic.DiagnosticManager
 import com.synaptic.ai.diagnostic.DiagnosticManager.LlmState
 
-    private const val SYNAPTIC_MODEL_PATH = "/storage/emulated/0/Documents/Berkas_lain/LLM_model/Qwen3-0.6B-Q4_K_M.gguf"
+    private const val SYNAPTIC_MODEL_PATH = "/storage/emulated/0/Documents/Berkas_lain/LLM_model/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
     private const val IDLE_UNLOAD_TIMEOUT_MS = 120_000L // 2 menit
 
 class LlmManager private constructor() {
@@ -64,7 +64,7 @@ class LlmManager private constructor() {
     private val activeModel = ModelProfile(
         role = "reasoning",
         path = SYNAPTIC_MODEL_PATH,
-        label = "Qwen3-0.6B Q4_K_M",
+        label = "Qwen2.5-3B Instruct Q4_K_M",
         defaultMaxTokens = 768
     )
 
@@ -74,7 +74,7 @@ class LlmManager private constructor() {
 
     fun onTrimMemory(level: Int) {
         DiagnosticManager.addBreadcrumb("TRIM_MEMORY", "level=$level")
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             if (isLoaded() && !isLoading) {
                 freeModel()
