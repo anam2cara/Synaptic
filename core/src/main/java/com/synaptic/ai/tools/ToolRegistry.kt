@@ -3,12 +3,14 @@ package com.synaptic.ai.tools
 /**
  * Single source of truth untuk tool Synaptic.
  *
- * Registry ini dipakai oleh:
- * - SystemPromptBuilder
- * - ToolExecutor
- * - Agent/router
+ * Fokus Synaptic:
+ * - membaca tampilan Android
+ * - menjalankan aksi/perintah Android
+ * - menyimpan memori jangka panjang
  *
- * Jangan duplikasi nama/deskripsi tool di file lain.
+ * Tool monitoring, telemetry, backend-status,
+ * database eksternal dan automation eksternal tidak lagi
+ * menjadi bagian dari agent toolset.
  */
 object ToolRegistry {
 
@@ -29,64 +31,24 @@ object ToolRegistry {
     val tools: List<ToolDefinition> = listOf(
 
         ToolDefinition(
-            name = "device_status",
-            description = "Cek baterai, suhu, RAM, CPU, storage dan status device.",
-            permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
-            name = "device_analysis",
-            description = "Analisis kesehatan/performa device berdasarkan telemetry.",
-            permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
-            name = "list_processes",
-            description = "Tampilkan proses aplikasi user yang sedang berjalan.",
-            permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
             name = "read_screen",
-            description = "Baca isi/tampilan layar menggunakan Accessibility Service.",
+            description = "Baca isi dan tampilan layar Android menggunakan Accessibility Service.",
             permission = Permission.NONE,
             directRoute = true
         ),
 
         ToolDefinition(
-            name = "read_logs",
-            description = "Baca log error/warning Android terbaru.",
+            name = "device_info",
+            description = "Baca status perangkat Android terkini: model, versi Android, arsitektur CPU, RAM, baterai, penyimpanan dan Wi-Fi melalui Android API.",
+            argumentExample = """{}""",
             permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
-            name = "native_backend_status",
-            description = "Tampilkan status backend native lokal: Vulkan, OpenCL, server mode, dan pemakaian LLM on-demand.",
-            permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
-            name = "pgvector_status",
-            description = "Tampilkan status konfigurasi PostgreSQL/pgVector opsional.",
-            permission = Permission.NONE,
-            directRoute = true
-        ),
-
-        ToolDefinition(
-            name = "n8n_status",
-            description = "Tampilkan status konfigurasi n8n opsional.",
-            permission = Permission.NONE,
+            requiresConfirmation = false,
             directRoute = true
         ),
 
         ToolDefinition(
             name = "save_memory",
-            description = "Simpan fakta jangka panjang yang layak diingat lintas sesi (preferensi/kebiasaan user, karakteristik device, dsb).",
+            description = "Simpan fakta jangka panjang yang layak diingat lintas sesi seperti preferensi, kebiasaan, atau konteks penting. Jangan simpan password, OTP, token, atau rahasia.",
             argumentExample = """{"key":"...","value":"...","importance":0.5}""",
             permission = Permission.NONE,
             requiresConfirmation = false,
@@ -94,39 +56,24 @@ object ToolRegistry {
         ),
 
         ToolDefinition(
-            name = "n8n_trigger",
-            description = "Trigger webhook n8n yang sudah dikonfigurasi.",
-            argumentExample = """{"payload":"..."}""",
-            permission = Permission.NONE,
-            requiresConfirmation = true,
-            directRoute = false
+            name = "app_resource_snapshot",
+            description = "Ambil snapshot CPU dan RAM aplikasi berdasarkan UID dan seluruh PID terkait, RAM perangkat, serta GPU global. Membutuhkan Shizuku.",
+            argumentExample = """{"packageName":"com.google.ai.edge.gallery"}""",
+            permission = Permission.SHIZUKU,
+            requiresConfirmation = false,
+            directRoute = true
         ),
 
         ToolDefinition(
             name = "shell",
-            description = "Jalankan perintah shell Android.",
+            description = "Jalankan perintah shell Android untuk berinteraksi dengan perangkat. Perintah memerlukan konfirmasi pengguna.",
             argumentExample = """{"command":"..."}""",
             permission = Permission.SHIZUKU,
             requiresConfirmation = true,
             directRoute = false
         ),
 
-        ToolDefinition(
-            name = "python",
-            description = "Jalankan Python lokal melalui shell.",
-            argumentExample = """{"code":"..."}""",
-            permission = Permission.SHIZUKU,
-            requiresConfirmation = true,
-            directRoute = false
-        ),
 
-        ToolDefinition(
-            name = "deep_snapshot",
-            description = "Ambil snapshot mendalam kondisi device saat ini (baterai, memori, CPU, proses, jaringan, daftar package) dan simpan ke histori.",
-            permission = Permission.SHIZUKU,
-            requiresConfirmation = false,
-            directRoute = false
-        )
     )
 
     private val byName = tools.associateBy { it.name }
@@ -163,4 +110,3 @@ object ToolRegistry {
         return null
     }
 }
-

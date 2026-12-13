@@ -15,10 +15,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import com.synaptic.ai.diagnostic.DiagnosticManager
-import com.synaptic.ai.diagnostic.DiagnosticManager.LlmState
-
-    private const val SYNAPTIC_MODEL_PATH = "/storage/emulated/0/Documents/Berkas_lain/LLM_model/Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+    private const val SYNAPTIC_MODEL_PATH = "/storage/emulated/0/Documents/Berkas_lain/LLM_model/granite-4.0-1b-Q4_K_M.gguf"
     private const val IDLE_UNLOAD_TIMEOUT_MS = 120_000L // 2 menit
 
 class LlmManager private constructor() {
@@ -64,8 +61,8 @@ class LlmManager private constructor() {
     private val activeModel = ModelProfile(
         role = "reasoning",
         path = SYNAPTIC_MODEL_PATH,
-        label = "Qwen2.5-3B Instruct Q4_K_M",
-        defaultMaxTokens = 768
+        label = "Granite 4.0 1B Q4_K_M",
+        defaultMaxTokens = 512
     )
 
     fun init(ctx: Context) {
@@ -73,7 +70,6 @@ class LlmManager private constructor() {
     }
 
     fun onTrimMemory(level: Int) {
-        DiagnosticManager.addBreadcrumb("TRIM_MEMORY", "level=$level")
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             if (isLoaded() && !isLoading) {
@@ -93,7 +89,6 @@ class LlmManager private constructor() {
 
     private fun freeModelInternal() {
         try {
-            DiagnosticManager.setState(LlmState.UNLOADING)
 
             if (jni.isLoaded()) {
                 jni.freeModel()
@@ -101,16 +96,8 @@ class LlmManager private constructor() {
 
             loadedModelInfo = null
             Log.i("LlmManager", "Model dibebaskan dari RAM")
-            DiagnosticManager.setState(LlmState.IDLE)
         } catch (e: Exception) {
             loadedModelInfo = null
-
-            DiagnosticManager.addBreadcrumb(
-                "FREE_MODEL_EXCEPTION",
-                e.message ?: "unknown"
-            )
-
-            DiagnosticManager.setState(LlmState.ERROR)
             Log.e("LlmManager", "freeModel gagal", e)
         }
     }
@@ -181,16 +168,24 @@ class LlmManager private constructor() {
         }
     }
 
+    private fun resolveActiveProfile(ctx: Context): ModelProfile {
+        val rawPath = AppPreferences(ctx).modelPath.trim()
+        val targetPath = if (rawPath.isNotEmpty()) rawPath else SYNAPTIC_MODEL_PATH
+        val label = if (targetPath == SYNAPTIC_MODEL_PATH) {
+            activeModel.label
+        } else {
+            java.io.File(targetPath).nameWithoutExtension.ifBlank { "Custom Model" }
+        }
+        return activeModel.copy(path = targetPath, label = label)
+    }
     fun loadModel(cb: LoadCallback) {
         Log.i("LlmManager", "Preloading model: ${activeModel.path}")
         val ctx = context ?: run { cb.onError("LlmManager belum diinisialisasi"); return }
-        val targetPath = activeModel.path
+        val profile = resolveActiveProfile(ctx)
+        val targetPath = profile.path
         val useGpu = AppPreferences(ctx).useGpuBackend
 
-        DiagnosticManager.addBreadcrumb("MODEL_LOAD_REQUEST", "path=$targetPath gpu=$useGpu")
-
         if (isLoaded() && loadedModelInfo?.path == targetPath && loadedModelInfo?.useGpu == useGpu) {
-            DiagnosticManager.addBreadcrumb("MODEL_LOAD_SKIPPED", "Already loaded")
             cb.onSuccess()
             return
         }
@@ -204,15 +199,13 @@ class LlmManager private constructor() {
 
         executor.execute {
             try {
-                val result = loadProfileInternal(ctx, activeModel, useGpu)
+                val result = loadProfileInternal(ctx, profile, useGpu)
                 if (result.success) {
                     notifyLoadSuccess()
                 } else {
                     notifyLoadError(result.message)
                 }
             } catch (e: Exception) {
-                DiagnosticManager.addBreadcrumb("MODEL_LOAD_EXCEPTION", e.message)
-                DiagnosticManager.setState(LlmState.ERROR)
                 notifyLoadError("ERROR: ${e.message}")
             } finally {
                 synchronized(this) { isLoading = false }
@@ -233,55 +226,41 @@ class LlmManager private constructor() {
                 } else {
                     "MODEL TIDAK DITEMUKAN: ${requestedFile.name}"
                 }
-                DiagnosticManager.addBreadcrumb("MODEL_LOAD_ERROR", msg)
-                DiagnosticManager.setState(LlmState.ERROR)
                 return LoadResult(false, msg)
             }
         }
 
         if (isLoaded() && loadedModelInfo?.path == modelFile.absolutePath && loadedModelInfo?.useGpu == useGpu) {
-            DiagnosticManager.addBreadcrumb("MODEL_LOAD_SKIPPED", "Already loaded ${profile.role}")
             return LoadResult(true)
         }
-
-        DiagnosticManager.setState(LlmState.MODEL_LOADING)
         freeModelInternal()
 
         val config = AutoModelManager.analyze(ctx, jni, modelFile.absolutePath, useGpu)
         if (!config.canRun) {
-            DiagnosticManager.addBreadcrumb("MODEL_LOAD_REJECTED", config.reason)
-            DiagnosticManager.setState(LlmState.ERROR)
             return LoadResult(false, config.reason)
         }
 
         Log.i("LlmManager", "Loading ${profile.label}: ctx=${config.nCtx}, gpu=${config.nGpuLayers}")
-        DiagnosticManager.addBreadcrumb(
-            "NATIVE_LOAD_START",
-            "role=${profile.role} ctx=${config.nCtx} gpu=${config.nGpuLayers}"
-        )
 
-        var success = jni.loadModel(modelFile.absolutePath, config.nGpuLayers, config.nCtx)
+        val runtimeGpuLayers = if (AppPreferences(ctx).useGpuBackend) 24 else 0
+        val runtimeContext = 4096
+        var success = jni.loadModel(modelFile.absolutePath, runtimeGpuLayers, runtimeContext)
 
         if (!success && config.nGpuLayers > 0) {
             Log.w("LlmManager", "GPU load failed for ${profile.label}, falling back to CPU.")
-            DiagnosticManager.addBreadcrumb("NATIVE_LOAD_FALLBACK", "role=${profile.role} cpu")
             success = jni.loadModel(modelFile.absolutePath, 0, config.nCtx)
             if (success) AppPreferences(ctx).useGpuBackend = false
         }
 
         return if (success) {
-            DiagnosticManager.addBreadcrumb("MODEL_LOAD_SUCCESS", "role=${profile.role}")
             loadedModelInfo = ModelInfo(
                 name = modelFile.name,
                 useGpu = AppPreferences(ctx).useGpuBackend,
                 path = modelFile.absolutePath,
                 role = profile.role
             )
-            DiagnosticManager.setState(LlmState.MODEL_READY)
             LoadResult(true)
         } else {
-            DiagnosticManager.addBreadcrumb("MODEL_LOAD_FAILED", "role=${profile.role}")
-            DiagnosticManager.setState(LlmState.ERROR)
             LoadResult(false, "ENGINE GAGAL: Hardware HP Anda tidak sanggup memuat ${profile.label}.")
         }
     }
@@ -291,7 +270,6 @@ class LlmManager private constructor() {
             idleUnloadTask?.cancel(false)
             idleUnloadTask = idleScheduler.schedule({
                 Log.i("LlmManager", "Idle timeout reached, unloading model")
-                DiagnosticManager.addBreadcrumb("IDLE_UNLOAD", "timeout=${IDLE_UNLOAD_TIMEOUT_MS}ms")
                 freeModel()
             }, IDLE_UNLOAD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         }
@@ -316,11 +294,10 @@ private fun notifyLoadSuccess() {
         callbacks.forEach { it.onError(msg) }
     }
 
-    fun generate(userMessage: String, history: List<ChatMessage>?, memories: String? = null, deviceContext: String? = null, cb: GenerateCallback) {
+    fun generate(userMessage: String, history: List<ChatMessage>?, memories: String? = null, cb: GenerateCallback) {
         cancelIdleUnload()
         val ctx = context ?: run { cb.onError("LlmManager belum diinisialisasi"); return }
-        val profile = activeModel
-        DiagnosticManager.addBreadcrumb("GENERATE_REQUEST", "msgLen=${userMessage.length} role=${profile.role}")
+        val profile = resolveActiveProfile(ctx)
         executor.execute {
             try {
                 val useGpu = AppPreferences(ctx).useGpuBackend
@@ -329,9 +306,7 @@ private fun notifyLoadSuccess() {
                     cb.onError(loadResult.message)
                     return@execute
                 }
-
-                DiagnosticManager.setState(LlmState.INFERENCE_RUNNING)
-                val prompt = buildPrompt(userMessage, history, memories, deviceContext)
+                val prompt = buildPrompt(userMessage, history, memories)
                 val grammar = SystemPromptBuilder.getToolGrammar()
                 val responseBuffer = StringBuilder()
                 
@@ -342,51 +317,42 @@ private fun notifyLoadSuccess() {
                     }
                     override fun onComplete() { 
                         val fullResponse = responseBuffer.toString()
-                        DiagnosticManager.addBreadcrumb("GENERATE_SUCCESS", "role=${profile.role} tokensTextLen=${fullResponse.length}")
-                        DiagnosticManager.setState(LlmState.MODEL_READY)
                         cb.onComplete(fullResponse)
                     scheduleIdleUnload()
                     }
                     override fun onError(message: String) {
-                        DiagnosticManager.addBreadcrumb("GENERATE_ERROR", message)
                         executor.execute {
 
                             freeModelInternal()
 
                         }
                         loadedModelInfo = null
-                        DiagnosticManager.setState(LlmState.ERROR)
                         if (message.contains("vk", ignoreCase = true) || message.contains("Device", ignoreCase = true) || message.contains("pipeline", ignoreCase = true)) {
                             context?.let { AppPreferences(it).useGpuBackend = false }
                             cb.onError("GPU LIMIT: Beralih ke CPU (Stabil)...")
                         } else {
-                            cb.onError("HP KRITIS: RAM sisa sedikit. Tutup aplikasi lain.")
+                            cb.onError("Generate Native Error: " + message)
                         }
                     }
                 })
             } catch (e: Exception) { 
-                DiagnosticManager.addBreadcrumb("GENERATE_EXCEPTION", e.message)
-                DiagnosticManager.setState(LlmState.ERROR)
                 cb.onError("Generate Error: ${e.message}") 
             }
         }
     }
 
 
-    private fun buildPrompt(userMessage: String, history: List<ChatMessage>?, memories: String?, deviceContext: String?): String {
+    private fun buildPrompt(userMessage: String, history: List<ChatMessage>?, memories: String?): String {
         return buildString {
-            append("<|im_start|>system\n${SystemPromptBuilder.buildSystemPrompt(memories)}<|im_end|>\n")
+            append("<|start_of_role|>system<|end_of_role|>${SystemPromptBuilder.buildSystemPrompt(memories)}<|end_of_text|>\n")
             // Gunakan riwayat minimal untuk hemat RAM
             val trimmedHistory = (history ?: emptyList()).takeLast(2)
             trimmedHistory.forEach { msg ->
                 val role = when(msg.role) { "user"->"user"; "assistant"->"assistant"; "tool_result"->"system"; "tool_call"->"assistant"; else->"user" }
-                append("<|im_start|>$role\n${msg.content.take(300)}<|im_end|>\n")
+                append("<|start_of_role|>$role<|end_of_role|>${msg.content.take(300)}<|end_of_text|>\n")
             }
-            if (deviceContext != null) {
-                append("<|im_start|>system\nHP_STATUS: $deviceContext<|im_end|>\n")
-            }
-            if (userMessage.isNotEmpty()) append("<|im_start|>user\n$userMessage<|im_end|>\n")
-            append("<|im_start|>assistant\n")
+            if (userMessage.isNotEmpty()) append("<|start_of_role|>user<|end_of_role|>$userMessage<|end_of_text|>\n")
+            append("<|start_of_role|>assistant<|end_of_role|>")
         }
     }
 
@@ -395,6 +361,10 @@ private fun notifyLoadSuccess() {
         fun getInstance(): LlmManager = instance ?: synchronized(this) { instance ?: LlmManager().also { instance = it } }
     }
 }
+
+
+
+
 
 
 

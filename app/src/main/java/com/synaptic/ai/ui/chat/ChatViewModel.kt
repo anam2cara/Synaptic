@@ -23,7 +23,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import com.synaptic.ai.diagnostic.DiagnosticManager
 import java.util.*
 import java.util.concurrent.Executors
 
@@ -95,24 +94,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         private const val TAG = "ChatViewModel"
         private const val MAX_TOOL_ITERATIONS = 3
     }
-    private fun writeDiagnostic(tag: String, message: String) {
-        try {
-            val dir = getApplication<Application>().getExternalFilesDir(null)
-                ?: return
-
-            val logFile = java.io.File(dir, "diagnostic.log")
-            val timestamp = java.text.SimpleDateFormat(
-                "yyyy-MM-dd HH:mm:ss.SSS",
-                Locale("id")
-            ).format(java.util.Date())
-
-            logFile.appendText(
-                "[$timestamp] [$tag] $message\n"
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "writeDiagnostic gagal: ${e.message}")
-        }
-    }
     private data class RoutedRequest(
         val toolName: String,
         val argsJson: String = "{}"
@@ -131,101 +112,96 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val textLower = text.lowercase(Locale("id"))
         return keywords.any { textLower.contains(it) }
     }
+private fun routeRequest(userMessage: String): RoutedRequest? {
+        val text = userMessage.lowercase(Locale("id")).trim()
+        if (
+            text.contains("app_resource_snapshot") ||
+            text.contains("snapshot sumber daya aplikasi")
+        ) {
+            val packageName = Regex(
+                """(?:packageName|package(?:\s+name)?)\s*[:=]\s*([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+)""",
+                RegexOption.IGNORE_CASE
+            ).find(userMessage)?.groupValues?.get(1)
+                ?: Regex(
+                    """\b[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\b"""
+                ).find(userMessage)?.value
 
-    private fun routeRequest(userMessage: String): RoutedRequest? {
-        val text = userMessage.lowercase(Locale("id"))
-        val cleaned = text.trim()
-        val asksStatus = containsAny(
-            cleaned,
-            "berapa", "sisa", "status", "cek", "info", "kondisi", "berapa persen"
-        )
-        val asksBattery = containsAny(cleaned, "batre", "baterai", "battery", "daya")
-        val asksRam = containsAny(cleaned, "ram", "memori", "memory")
-        val asksStorage = containsAny(cleaned, "storage", "penyimpanan", "ruang", "disk")
-        val asksThermal = containsAny(cleaned, "suhu", "thermal", "temperatur", "temperature", "panas")
-        val asksWholeDevice = containsAny(cleaned, "device", "android", "hp", "perangkat", "sistem")
+            if (packageName.isNullOrBlank()) {
+                return null
+            }
 
-        val routedTool = when {
-            asksStatus && (asksBattery || asksRam || asksStorage || asksThermal || asksWholeDevice) -> "device_status"
+            val args = JSONObject()
+                .put("packageName", packageName)
+                .toString()
 
-            cleaned.contains("proses") ||
-                cleaned.contains("process") ||
-                cleaned.contains("aplikasi berjalan") ||
-                cleaned.contains("app berjalan") ||
-                cleaned.contains("foreground") ||
-                cleaned.contains("background") ||
-                cleaned.contains("berjalan") -> "list_processes"
-
-            cleaned.contains("diagnosa") ||
-                cleaned.contains("diagnosis") ||
-                cleaned.contains("analisis") ||
-                cleaned.contains("analis") ||
-                cleaned.contains("device health") -> "device_analysis"
-
-            cleaned.contains("layar") ||
-                cleaned.contains("screen") ||
-                cleaned.contains("tampilan") ||
-                cleaned.contains("apa yang tampil") ||
-                cleaned.contains("apa di layar") -> "read_screen"
-
-            cleaned.contains("log") ||
-                cleaned.contains("logcat") ||
-                cleaned.contains("error") ||
-                cleaned.contains("crash") ||
-                cleaned.contains("stacktrace") -> "read_logs"
-
-            cleaned.contains("vulkan") ||
-                cleaned.contains("gpu backend") ||
-                cleaned.contains("opencl") ||
-                cleaned.contains("backend native") -> "native_backend_status"
-
-            cleaned.contains("postgres") ||
-                cleaned.contains("postgresql") ||
-                cleaned.contains("pgvector") ||
-                cleaned.contains("vector db") ||
-                cleaned.contains("database vector") -> "pgvector_status"
-
-            cleaned.contains("n8n") ||
-                cleaned.contains("workflow") ||
-                cleaned.contains("automation") -> "n8n_status"
-
-            else -> null
-        }
-
-        val routedRequest = routedTool?.let { tool ->
-            RoutedRequest(
-                toolName = tool,
-                argsJson = when (tool) {
-                    "device_status" -> JSONObject()
-                        .put("scope", resolveDeviceStatusScope(userMessage))
-                        .toString()
-                    else -> "{}"
-                }
+            return RoutedRequest(
+                toolName = "app_resource_snapshot",
+                argsJson = args
             )
         }
 
-        writeDiagnostic(
-            "ROUTE_REQUEST",
-            "userMessage=$userMessage routedTool=${routedRequest?.toolName} args=${routedRequest?.argsJson}"
-        )
 
-        return routedRequest
+        if (containsAny(
+                text, "layar", "screen", "tampilan", "apa di layar",
+                "lihat layar", "baca layar"
+            )
+        ) {
+            return RoutedRequest("read_screen", "{}")
+        }
+
+        val hasReadIntent = containsAny(
+            text, "periksa", "cek", "check", "tampilkan", "berapa",
+            "status", "kondisi", "informasi", "info", "lihat", "baca"
+        )
+        if (!hasReadIntent) return null
+
+        val sections = mutableListOf<String>()
+
+        if (containsAny(text, "penggunaan cpu", "core cpu", "inti cpu",
+                "cpu", "prosesor", "processor")) {
+            sections.add("cpu")
+        }
+
+        if (containsAny(text, "ram", "memori", "memory")) {
+            sections.add("ram")
+        }
+
+        if (containsAny(text, "baterai", "batre", "battery",
+                "pengisian", "suhu baterai")) {
+            sections.add("battery")
+        }
+
+        if (containsAny(text, "penyimpanan", "storage",
+                "ruang tersisa", "ruang penyimpanan", "ruang kosong")) {
+            sections.add("storage")
+        }
+
+        if (containsAny(text, "wifi", "wi-fi", "jaringan",
+                "data seluler", "seluler")) {
+            sections.add("network")
+        }
+
+        if (containsAny(text, "model samsung", "model hp", "versi android",
+                "arsitektur", "perangkat android", "model perangkat")) {
+            sections.add("device")
+        }
+
+        if (sections.isEmpty()) return null
+
+        val args = JSONObject()
+            .put("sections", sections.distinct().joinToString(","))
+            .toString()
+
+        return RoutedRequest(
+            toolName = "device_info",
+            argsJson = args
+        )
     }
 
     private fun containsAny(text: String, vararg needles: String): Boolean {
         return needles.any { text.contains(it) }
     }
 
-    private fun resolveDeviceStatusScope(userMessage: String): String {
-        val text = userMessage.lowercase(Locale("id"))
-        return when {
-            text.contains("batre") || text.contains("baterai") || text.contains("battery") -> "battery"
-            text.contains("ram") -> "ram"
-            text.contains("storage") || text.contains("penyimpanan") || text.contains("ruang") || text.contains("disk") -> "storage"
-            text.contains("suhu") || text.contains("thermal") || text.contains("temperatur") || text.contains("temperature") || text.contains("panas") -> "thermal"
-            else -> "all"
-        }
-    }
 
     /**
      * Menentukan apakah permintaan cukup sederhana untuk bypass LLM.
@@ -390,52 +366,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .replace(Regex("\\s+"), " ")
     }
 
-    private fun formatDirectToolResponse(toolName: String, result: com.synaptic.ai.tools.ToolExecutor.ToolResult): String {
-        return buildString {
-            appendLine("Berikut hasilnya:")
-            appendLine()
-            appendLine(result.output)
-            if (!result.isSuccess && result.stderr.isNotEmpty()) {
-                appendLine()
-                appendLine("Detail error:")
-                appendLine(result.stderr)
+    private fun formatDirectToolResponse(
+        result: ToolExecutor.ToolResult
+    ): String {
+        return result.output.trim().ifBlank {
+            if (result.isSuccess) {
+                "(Berhasil, tanpa output)"
+            } else {
+                "Gagal menjalankan tool."
             }
         }
-    }
-
-    private fun formatRealtimeToolResponse(request: RoutedRequest, result: com.synaptic.ai.tools.ToolExecutor.ToolResult): String {
-        if (!result.isSuccess) {
-            return buildString {
-                appendLine("Gagal mengambil data realtime.")
-                appendLine(result.output)
-                if (result.stderr.isNotEmpty()) {
-                    appendLine()
-                    appendLine(result.stderr)
-                }
-            }.trim()
-        }
-
-        val scope = try {
-            JSONObject(request.argsJson).optString("scope", "")
-        } catch (_: Exception) {
-            ""
-        }
-
-        val prefix = when (request.toolName) {
-            "device_status" -> when (scope) {
-                "battery" -> "Status baterai realtime:"
-                "ram" -> "Status RAM realtime:"
-                "storage" -> "Status storage realtime:"
-                "thermal" -> "Status suhu realtime:"
-                else -> "Status perangkat realtime:"
-            }
-            "native_backend_status" -> "Status backend realtime:"
-            "pgvector_status" -> "Status pgVector:"
-            "n8n_status" -> "Status n8n:"
-            else -> "Hasil realtime:"
-        }
-
-        return "$prefix\n${result.output.trim()}"
     }
 
     // Execute tool directly without LLM roundtrip
@@ -444,28 +384,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.postValue(UiState.GENERATING)
         
         backgroundExecutor.execute {
-            writeDiagnostic(
-                "DIRECT_TOOL_START",
-                "tool=${request.toolName} userMessage=$userMessage"
-            )
-
             db.chatDao().insert(ChatMessage(currentId, "user", userMessage.trim()))
             refreshSessions()
 
             val result = toolExecutor.execute(request.toolName, request.argsJson)
 
-            writeDiagnostic(
-                "DIRECT_TOOL_RESULT",
-                "tool=${request.toolName} " +
-                    "success=${result.isSuccess} " +
-                    "exit=${result.exitCode} " +
-                    "output=${result.output.replace("\n", "\\n")}"
-            )
-            
-            val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, result.isSuccess, currentId)
+val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, result.isSuccess, currentId)
             db.actionLogDao().insert(log)
             
-            val responseText = formatRealtimeToolResponse(request, result)
+            val responseText = formatDirectToolResponse(result)
             
             saveAssistantMessage(responseText)
             _uiState.postValue(UiState.IDLE)
@@ -588,8 +515,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String) {
         if (text.isBlank()) return
         if (_uiState.value == UiState.GENERATING) return
-        
-        DiagnosticManager.addBreadcrumb("USER_SEND_MESSAGE", "len=${text.length}")
         lastActivityTime = System.currentTimeMillis()
         
         // Point 9: Cek Shizuku jika user minta perintah admin
@@ -628,17 +553,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         
-        // GATEKEEPER: Tolak pertanyaan umum secara instan
-        if (!isRelevantToSystem(text)) {
-            val userMsg = ChatMessage(currentId, "user", text.trim())
-            backgroundExecutor.execute {
-                db.chatDao().insert(userMsg)
-                saveAssistantMessage("Maaf, saya adalah asisten khusus sistem Android. Saya hanya dapat menjawab pertanyaan terkait kondisi perangkat, performa, dan diagnosa teknis HP Anda.")
-                refreshSessions()
-            }
-            _uiState.value = UiState.IDLE
-            return
-        }
 
         routeRequest(text)?.let { request ->
             if (shouldBypassLlmForTool(request.toolName)) {
@@ -690,13 +604,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun generateAiResponse(currentId: String, text: String) {
         val history = db.chatDao().getMessagesSync(currentId).dropLast(1).takeLast(12)
         val memories = loadMemoriesAsText()
-        
-        // Selalu sertakan konteks perangkat agar AI sinkron dengan kondisi real-time
-        // kecuali jika user secara eksplisit bicara hal yang sama sekali tidak butuh data.
-        // Namun untuk akurasi maksimal, kita selalu panggil snapshot terbaru.
-        val deviceContext = toolExecutor.getDeviceDiagnosticContext()
-        
-        generateWithHistory(currentId, text, history, memories, deviceContext, 0)
+        generateWithHistory(currentId, text, history, memories, 0)
     }
 
     private fun generateWithHistory(
@@ -704,10 +612,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         userMessage: String,
         history: List<ChatMessage>,
         memories: String?,
-        deviceContext: String?,
-        iteration: Int
+            iteration: Int
     ) {
-        llmManager.generate(userMessage, history, memories, deviceContext, object : LlmManager.GenerateCallback {
+        llmManager.generate(userMessage, history, memories, object : LlmManager.GenerateCallback {
             override fun onResult(result: String) {}
 
             override fun onToken(token: String) {
@@ -728,21 +635,122 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun parseJsonToolCall(response: String): SystemPromptBuilder.ToolCall? {
-        return try {
-            if (!response.contains("\"tool\"")) return null
-            val jsonStart = response.indexOf('{')
-            val jsonEnd = response.lastIndexOf('}')
-            if (jsonStart < 0 || jsonEnd <= jsonStart) return null
-            val jsonStr = response.substring(jsonStart, jsonEnd + 1)
-            val obj = gson.fromJson(jsonStr, com.google.gson.JsonObject::class.java)
-            val toolName = obj.get("tool")?.asString ?: return null
-            val args = if (obj.has("args")) obj.get("args").toString() else "{}"
-            SystemPromptBuilder.ToolCall(toolName, args)
-        } catch (e: Exception) {
-            null
-        }
-    }
 
+        val normalizedResponse = response.trim()
+
+        val startTag = "<tool_call>"
+        val endTag = "</tool_call>"
+
+        val startIndex = normalizedResponse.indexOf(startTag, ignoreCase = true)
+
+        if (startIndex >= 0) {
+            val endIndex = normalizedResponse.indexOf(
+                endTag,
+                startIndex + startTag.length,
+                ignoreCase = true
+            )
+
+            val body = if (endIndex > startIndex) {
+                normalizedResponse.substring(
+                    startIndex + startTag.length,
+                    endIndex
+                ).trim()
+            } else {
+                normalizedResponse.substring(
+                    startIndex + startTag.length
+                ).trim()
+            }
+
+            val jsonStart = body.indexOf('{')
+            val jsonEnd = body.lastIndexOf('}')
+
+            if (jsonStart >= 0 && jsonEnd > jsonStart) {
+                val jsonStr = body.substring(jsonStart, jsonEnd + 1)
+
+                try {
+                    val obj = gson.fromJson(
+                        jsonStr,
+                        com.google.gson.JsonObject::class.java
+                    )
+
+                    val toolName = obj.get("name")
+                        ?.takeIf { !it.isJsonNull }
+                        ?.asString
+                        ?.trim()
+                        ?.lowercase()
+                        ?: return null
+
+                    val argumentsElement = obj.get("arguments")
+                        ?: return null
+
+                    if (!argumentsElement.isJsonObject) {
+                        return null
+                    }
+
+                    if (!ToolRegistry.exists(toolName)) {
+                        return null
+                    }
+
+                    return SystemPromptBuilder.ToolCall(
+                        toolName,
+                        argumentsElement.toString()
+                    )
+                } catch (_: Exception) {
+                    return null
+                }
+            }
+        }
+
+        val legacyStartTag = "<|tool_call|>"
+        val legacyStart = normalizedResponse.indexOf(legacyStartTag, ignoreCase = true)
+
+        if (legacyStart >= 0) {
+            val body = normalizedResponse.substring(
+                legacyStart + legacyStartTag.length
+            ).trim()
+
+            val jsonStart = body.indexOf('{')
+            val jsonEnd = body.lastIndexOf('}')
+
+            if (jsonStart >= 0 && jsonEnd > jsonStart) {
+                val jsonStr = body.substring(jsonStart, jsonEnd + 1)
+
+                try {
+                    val obj = gson.fromJson(
+                        jsonStr,
+                        com.google.gson.JsonObject::class.java
+                    )
+
+                    val toolName = obj.get("name")
+                        ?.takeIf { !it.isJsonNull }
+                        ?.asString
+                        ?.trim()
+                        ?.lowercase()
+                        ?: return null
+
+                    val argumentsElement = obj.get("arguments")
+                        ?: return null
+
+                    if (!argumentsElement.isJsonObject) {
+                        return null
+                    }
+
+                    if (!ToolRegistry.get(toolName).let { it != null }) {
+                        return null
+                    }
+
+                    return SystemPromptBuilder.ToolCall(
+                        toolName,
+                        argumentsElement.toString()
+                    )
+                } catch (_: Exception) {
+                    return null
+                }
+            }
+        }
+
+        return null
+    }
     private fun processLlmResponse(
         rawResponse: String,
         currentId: String,
@@ -809,7 +817,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         db.actionLogDao().insert(log)
 
         if (shouldBypassLlmForTool(toolName)) {
-            saveAssistantMessage(formatDirectToolResponse(toolName, result))
+            saveAssistantMessage(formatDirectToolResponse(result))
             _uiState.postValue(UiState.IDLE)
             return
         }
@@ -817,8 +825,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Bersihkan toolCallJson dari tag think agar history LLM tetap bersih
         val cleanToolCall = sanitizeLlmOutput(toolCallJson)
 
-        // Semua tool (termasuk shell & list_processes) dirutekan ke LLM untuk dirangkum,
-        // bukan ditampilkan mentah ke chat.
+                // bukan ditampilkan mentah ke chat.
         val status = if (result.isSuccess) "OK" else "GAGAL"
         // userMessage dimasukkan ke extHistory supaya tidak di-append dua kali di buildPrompt
         val extHistory = history.toMutableList().apply {
@@ -831,13 +838,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
         // userMessage="" karena sudah ada di extHistory, hindari duplikasi
-        generateWithHistory(currentId, "", extHistory, memories, null, iteration + 1)
+        generateWithHistory(currentId, "", extHistory, memories, iteration + 1)
     }
 
     fun confirmAction() {
         val ctx = pendingAgenticContext
         if (ctx != null) {
-            DiagnosticManager.addBreadcrumb("USER_CONFIRM_ACTION", "tool=${ctx.toolName}")
             pendingAgenticContext = null
             _pendingAction.value = null
             _uiState.value = UiState.GENERATING
@@ -857,7 +863,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun rejectAction() {
-        DiagnosticManager.addBreadcrumb("USER_REJECT_ACTION")
         pendingAgenticContext = null
         _pendingAction.value = null
         saveAssistantMessage("Oke, saya batalkan tindakan tersebut.")
@@ -963,6 +968,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     }
+
+
+
+
 
 
 

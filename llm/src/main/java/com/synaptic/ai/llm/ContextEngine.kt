@@ -39,20 +39,6 @@ object ContextEngine {
         if (output.isBlank()) return "(Tanpa output)"
 
         return when (toolName) {
-            "read_logs" -> {
-                output.lineSequence()
-                    .filter { line ->
-                        (line.contains("E/") || line.contains("W/")) &&
-                        !line.contains("type=1400") &&
-                        !line.contains("Choreographer")
-                    }
-                    .distinct()
-                    .take(25)
-                    .joinToString("\n") + "\n[... log teknis diringkas ...]"
-            }
-            "list_processes" -> {
-                output.lineSequence().take(13).joinToString("\n") + "\n[... daftar proses dipangkas ...]"
-            }
             "read_screen" -> {
                 val appHeader = output.lineSequence().firstOrNull { it.startsWith("[Aplikasi") } ?: ""
 
@@ -73,9 +59,6 @@ object ContextEngine {
                 } else {
                     "$appHeader\nIsi Layar: $screenContent\n[... diringkas ...]"
                 }
-            }
-            "device_status" -> {
-                output.take(MAX_TOOL_OUTPUT_CHARS)
             }
             else -> {
                 if (output.length > MAX_TOOL_OUTPUT_CHARS) {
@@ -183,3 +166,4 @@ object ContextEngine {
         return CompressedHistoryResult(result, memoryCandidates)
     }
 }
+

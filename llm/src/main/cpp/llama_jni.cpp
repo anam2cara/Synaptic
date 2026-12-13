@@ -440,7 +440,9 @@ Java_com_synaptic_ai_llm_LlamaJNI_generateStream(JNIEnv* env, jobject, jstring p
         s_batch.seq_id[0][0] = 0;
         s_batch.logits[0] = true;
 
-        const int generationLimit = std::min(std::max(static_cast<int>(maxTokens), 1), 1024);
+        const int requestedGenerationLimit = std::min(std::max(static_cast<int>(maxTokens), 1), 1024);
+        const int contextRemaining = n_ctx - n_tokens;
+        const int generationLimit = std::min(requestedGenerationLimit, contextRemaining);
 
         for (int i = 0; i < generationLimit; i++) {
             if (g_abort.load()) break;

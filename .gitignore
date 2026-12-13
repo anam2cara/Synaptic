@@ -57,3 +57,6 @@ logcat_*.txt
 /synaptic_check_package*/
 /synaptic_db_wal_pull/
 /synaptic_debug_*.db
+
+.patch-*/
+synaptic-debug-apk/

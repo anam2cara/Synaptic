@@ -16,7 +16,8 @@ class LlamaJNI {
 
         @JvmStatic
         fun addBreadcrumb(event: String, metadata: String?) {
-            com.synaptic.ai.diagnostic.DiagnosticManager.addBreadcrumb("NATIVE_$event", metadata)
+            // Dipertahankan sebagai API kompatibilitas.
+            // Diagnostic subsystem sudah dihapus.
         }
     }
 
@@ -36,3 +37,4 @@ class LlamaJNI {
     external fun clearCache()
     external fun stopGeneration()
 }
+

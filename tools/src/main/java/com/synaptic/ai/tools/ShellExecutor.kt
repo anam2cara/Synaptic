@@ -20,8 +20,36 @@ object ShellExecutor {
         return runWithResult(command).output
     }
 
-    fun runWithResult(command: String): Result {
-        val timeoutMs = resolveTimeout(command)
+    fun runWithResult(
+        command: String,
+        requireShizuku: Boolean = false,
+        timeoutMsOverride: Long? = null
+    ): Result {
+        val timeoutMs = timeoutMsOverride ?: resolveTimeout(command)
+
+        if (requireShizuku) {
+            if (!ShizukuHelper.isShizukuAvailable()) {
+                return Result("Layanan Shizuku tidak aktif.", false, -1)
+            }
+
+            if (!ShizukuHelper.hasPermission()) {
+                return Result("Izin Shizuku belum diberikan.", false, -1)
+            }
+
+            return try {
+                Log.d(TAG, "Menjalankan melalui Shizuku (wajib): $command")
+                @Suppress("DEPRECATION")
+                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
+                readProcessOutput(process, timeoutMs)
+            } catch (e: Exception) {
+                Log.e(TAG, "Eksekusi Shizuku wajib gagal tanpa fallback: ${e.message}", e)
+                Result(
+                    e.message ?: "Gagal menjalankan perintah melalui Shizuku.",
+                    false,
+                    -1
+                )
+            }
+        }
         
         // Coba jalankan via Shizuku jika tersedia dan diizinkan
         if (ShizukuHelper.isShizukuAvailable() && ShizukuHelper.hasPermission()) {

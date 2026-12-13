@@ -1,36 +1,27 @@
 package com.synaptic.ai.tools
 
-import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.app.ActivityManager
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 import android.util.Log
-import com.synaptic.ai.AppPreferences
-import com.synaptic.ai.monitor.DeviceMonitor
-import com.synaptic.ai.diagnostic.PerformanceAnalyzer
 import com.synaptic.ai.accessibility.SynapticAccessibilityService
 import com.synaptic.ai.data.model.Memory
-import com.synaptic.ai.data.model.SystemEvent
 import com.synaptic.ai.data.repo.SynapticDatabase
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Executors
 
 class ToolExecutor(context: Context) {
 
     private val context: Context = context.applicationContext
-
-    private val deviceMonitor = DeviceMonitor(
-        context,
-        shellRunner = { command: String -> ShellExecutor.run(command) }
-    )
-    
-    fun getDeviceMonitor(): DeviceMonitor = deviceMonitor
-
-    private val performanceAnalyzer = PerformanceAnalyzer()
-    private val prefs = AppPreferences(context)
-
-    private var cachedUserPackages: Map<Int, Set<String>>? = null
-    private var lastPackageCacheTime: Long = 0
 
     interface ToolResult {
         val output: String
@@ -62,21 +53,44 @@ class ToolExecutor(context: Context) {
             return makeResult(false, validationError, "", -1)
         }
 
+        if (definition.permission == ToolRegistry.Permission.SHIZUKU) {
+            if (!ShizukuHelper.isShizukuAvailable()) {
+                return makeResult(
+                    false,
+                    "Layanan Shizuku tidak aktif.",
+                    "",
+                    -1
+                )
+            }
+
+            if (!ShizukuHelper.hasPermission()) {
+                return makeResult(
+                    false,
+                    "Izin Shizuku belum diberikan kepada Synaptic.",
+                    "",
+                    -1
+                )
+            }
+        }
+
         return when (normalizedName) {
-            "device_status" -> executeDeviceStatus(args)
-            "device_analysis" -> executeDeviceAnalysis()
-            "shell" -> executeShell(extractJsonString(args, "command"))
-            "python" -> executePython(extractJsonString(args, "code"))
-            "list_processes" -> executeListProcesses()
+            "shell" -> executeShell(
+                extractJsonString(args, "command")
+            )
+
+
+            "app_resource_snapshot" -> executeAppResourceSnapshot(args)
+            "device_info" -> executeDeviceInfo(args)
             "read_screen" -> executeReadScreen()
-            "read_logs" -> executeReadLogs()
-            "native_backend_status" -> executeNativeBackendStatus()
+
             "save_memory" -> executeSaveMemory(args)
-            "pgvector_status" -> executePgVectorStatus()
-            "n8n_status" -> executeN8nStatus()
-            "n8n_trigger" -> executeN8nTrigger(extractJsonString(args, "payload"))
-            "deep_snapshot" -> executeDeepSnapshot()
-            else -> makeResult(false, "Tool belum memiliki executor: $normalizedName", "", -1)
+
+            else -> makeResult(
+                false,
+                "Tool belum memiliki executor: $normalizedName",
+                "",
+                -1
+            )
         }
     }
 
@@ -98,60 +112,39 @@ class ToolExecutor(context: Context) {
     }
 
     fun requiresShizuku(toolName: String): Boolean {
-        return ToolRegistry.get(toolName)?.permission == ToolRegistry.Permission.SHIZUKU
-    }
-    private fun executePython(code: String): ToolResult {
-        if (code.isBlank()) {
-            return makeResult(false, "Kode Python kosong.", "", -1)
-        }
-
-        val escapedCode = code.replace("'", "'\\''")
-        val command = "sh -c \"python3 -c '$escapedCode'\""
-        Log.d(TAG, "Executing Python code via Shizuku")
-
-        return executeShell(command)
-    }
-
-    private fun executeReadLogs(): ToolResult {
-        return executeShell("logcat -d -v brief *:E *:W | tail -n 50")
-    }
-
-    private fun executeNativeBackendStatus(): ToolResult {
-        val output = buildString {
-            appendLine("LLM lokal: on-demand")
-            appendLine("Server llama.cpp: nonaktif")
-            appendLine("Backend GPU: ${if (prefs.useGpuBackend) "Vulkan aktif" else "dinonaktifkan dari preferensi"}")
-            appendLine("Vulkan debug: OFF pada build script")
-            appendLine("OpenCL: didukung jika libggml-opencl.so tersedia di APK")
-            appendLine("Mode eksekusi: native JNI langsung, bukan koneksi server")
-        }
-        return makeResult(true, output, "", 0)
-    }
-
-    private fun executePgVectorStatus(): ToolResult {
-        val configured = prefs.pgVectorUrl.isNotBlank()
-        val output = buildString {
-            appendLine("PostgreSQL/pgVector: ${if (configured) "terkonfigurasi" else "belum dikonfigurasi"}")
-            appendLine("URL: ${prefs.pgVectorUrl.ifBlank { "(kosong)" }}")
-            appendLine("API key: ${if (prefs.pgVectorApiKey.isBlank()) "(kosong)" else "tersimpan"}")
-            appendLine("Catatan: integrasi ini opsional dan hanya dipakai saat diminta, bukan background service.")
-        }
-        return makeResult(true, output, "", 0)
+        return ToolRegistry.get(toolName)?.permission ==
+            ToolRegistry.Permission.SHIZUKU
     }
 
     private fun executeSaveMemory(args: String): ToolResult {
         val key = extractJsonString(args, "key").trim()
         val value = extractJsonString(args, "value").trim()
+
         if (key.isBlank() || value.isBlank()) {
-            return makeResult(false, "save_memory butuh field 'key' dan 'value'.", "", -1)
+            return makeResult(
+                false,
+                "save_memory butuh field 'key' dan 'value'.",
+                "",
+                -1
+            )
         }
+
         val importance = try {
-            org.json.JSONObject(args).optDouble("importance", 0.5)
-        } catch (_: Exception) { 0.5 }.toFloat().coerceIn(0f, 1f)
+            org.json.JSONObject(args)
+                .optDouble("importance", 0.5)
+                .toFloat()
+                .coerceIn(0f, 1f)
+        } catch (_: Exception) {
+            0.5f
+        }
 
         return try {
-            val dao = SynapticDatabase.getInstance(context).memoryDao()
+            val dao = SynapticDatabase
+                .getInstance(context)
+                .memoryDao()
+
             val existing = dao.getByKey(key)
+
             if (existing != null) {
                 existing.value = value
                 existing.importance = importance
@@ -161,79 +154,19 @@ class ToolExecutor(context: Context) {
             } else {
                 dao.insert(Memory(key, value, importance))
             }
+
             Log.d(TAG, "MEMORY SAVED key=$key")
-            makeResult(true, "Memori disimpan: $key = $value", "", 0)
-        } catch (e: Exception) {
-            makeResult(false, "Gagal menyimpan memori: ${e.message}", e.stackTraceToString(), 1)
-        }
-    }
-
-    private fun executeN8nStatus(): ToolResult {
-        val configured = prefs.n8nWebhookUrl.isNotBlank()
-        val output = buildString {
-            appendLine("n8n: ${if (configured) "terkonfigurasi" else "belum dikonfigurasi"}")
-            appendLine("Webhook: ${prefs.n8nWebhookUrl.ifBlank { "(kosong)" }}")
-            appendLine("API key: ${if (prefs.n8nApiKey.isBlank()) "(kosong)" else "tersimpan"}")
-            appendLine("Catatan: webhook hanya dipanggil setelah aksi dikonfirmasi.")
-        }
-        return makeResult(true, output, "", 0)
-    }
-
-    private fun executeN8nTrigger(payload: String): ToolResult {
-        val webhook = prefs.n8nWebhookUrl
-        if (webhook.isBlank()) {
-            return makeResult(false, "Webhook n8n belum dikonfigurasi.", "", 1)
-        }
-
-        return try {
-            val connection = (URL(webhook).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 5000
-                readTimeout = 10000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                if (prefs.n8nApiKey.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer ${prefs.n8nApiKey}")
-                }
-            }
-
-            val body = if (payload.trim().startsWith("{")) payload else """{"message":${org.json.JSONObject.quote(payload)}}"""
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
 
             makeResult(
-                code in 200..299,
-                if (response.isBlank()) "n8n HTTP $code" else "n8n HTTP $code\n$response",
+                true,
+                "Memori disimpan: $key = $value",
                 "",
-                code
+                0
             )
-        } catch (e: Exception) {
-            makeResult(false, "Gagal memanggil n8n: ${e.message}", e.stackTraceToString(), 1)
-        }
-    }
-
-    private fun executeDeviceStatus(args: String): ToolResult {
-        return try {
-            val snap = deviceMonitor.getSnapshot()
-            val scope = extractJsonString(args, "scope").lowercase()
-
-            val output = when (scope) {
-                "battery" -> snap.toBatteryString()
-                "ram" -> snap.toRamString()
-                "storage" -> snap.toStorageString()
-                "thermal" -> snap.toThermalString()
-                else -> snap.toReadableString()
-            }
-
-            makeResult(true, output, "", 0)
-
         } catch (e: Exception) {
             makeResult(
                 false,
-                "Gagal baca status device: ${e.message}",
+                "Gagal menyimpan memori: ${e.message}",
                 e.stackTraceToString(),
                 1
             )
@@ -246,7 +179,7 @@ class ToolExecutor(context: Context) {
         }
 
         for (blocked in HARDCODED_BLACKLIST) {
-            if (command.contains(blocked)) {
+            if (command.contains(blocked, ignoreCase = true)) {
                 return makeResult(
                     false,
                     "Perintah diblokir karena berbahaya: $blocked"
@@ -254,7 +187,7 @@ class ToolExecutor(context: Context) {
             }
         }
 
-        val res = ShellExecutor.runWithResult(command)
+        val res = ShellExecutor.runWithResult(command, requireShizuku = true)
 
         val resultText =
             if (res.output.isNotEmpty()) {
@@ -273,224 +206,264 @@ class ToolExecutor(context: Context) {
         )
     }
 
-    /**
-     * Mengambil evidence proses secara realtime.
-     *
-     * Sumber utama:
-     * - PackageManager: menentukan package non-system/user-installed.
-     * - ActivityManager: proses yang terlihat oleh framework Android.
-     *
-     * Fallback:
-     * - Shizuku/ps untuk mendapatkan proses tambahan yang tidak terlihat
-     *   dari ActivityManager.
-     *
-     * Tidak ada interpretasi heuristik RSS atau daftar package hardcoded.
-     */
-    private fun executeListProcesses(): ToolResult {
+    private fun executeDeviceInfo(args: String): ToolResult {
         return try {
-            val pm = context.packageManager
-            val am =
+            val activityManager =
                 context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    ?: return makeResult(false, "ActivityManager tidak tersedia.")
 
-            val userPackagesByUid = if (cachedUserPackages != null && System.currentTimeMillis() - lastPackageCacheTime < 60000) {
-                cachedUserPackages!!
+            val memoryInfo = ActivityManager.MemoryInfo()
+            activityManager.getMemoryInfo(memoryInfo)
+
+            val totalRam = memoryInfo.totalMem
+            val availableRam = memoryInfo.availMem
+            val usedRamPercent = if (totalRam > 0L) {
+                (((totalRam - availableRam).coerceAtLeast(0L).toDouble() /
+                    totalRam.toDouble()) * 100.0).roundToInt()
             } else {
-                val map = mutableMapOf<Int, MutableSet<String>>()
-                try {
-                    val apps = pm.getInstalledApplications(0)
-                    for (app in apps) {
-                        val flags = app.flags
-                        val isUserInstalled = (flags and ApplicationInfo.FLAG_SYSTEM) == 0 &&
-                                              (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-                        if (isUserInstalled) {
-                            map.getOrPut(app.uid) { mutableSetOf() }.add(app.packageName)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Gagal ambil daftar aplikasi: ${e.message}")
-                }
-                cachedUserPackages = map
-                lastPackageCacheTime = System.currentTimeMillis()
-                map
+                null
             }
+            val usedRamText = usedRamPercent?.let { "$it%" } ?: "Tidak tersedia"
 
-            data class ProcessEvidence(
-                val pid: Int,
-                val uid: Int,
-                val processName: String,
-                val packageNames: List<String>,
-                val state: String,
-                val source: String
+            val battery = context.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             )
 
-            val evidence = linkedMapOf<String, ProcessEvidence>()
+            val batteryLevel = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val batteryScale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
 
-            // SOURCE 1: ActivityManager
-            try {
-                val runningProcesses = am?.runningAppProcesses.orEmpty()
-
-                for (process in runningProcesses) {
-                    val packages = userPackagesByUid[process.uid]
-                        ?.toList()
-                        .orEmpty()
-
-                    if (packages.isEmpty()) {
-                        continue
-                    }
-
-                    val state = when (process.importance) {
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ->
-                            "FOREGROUND"
-
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE ->
-                            "FOREGROUND_SERVICE"
-
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE ->
-                            "VISIBLE"
-
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE ->
-                            "PERCEPTIBLE"
-
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE ->
-                            "SERVICE"
-
-                        ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED ->
-                            "CACHED"
-
-                        else ->
-                            "UNKNOWN"
-                    }
-
-                    val key = "${process.uid}:${process.pid}"
-
-                    evidence[key] = ProcessEvidence(
-                        pid = process.pid,
-                        uid = process.uid,
-                        processName = process.processName,
-                        packageNames = packages,
-                        state = state,
-                        source = "ActivityManager"
-                    )
-                }
-
-            } catch (e: Exception) {
-                Log.w(
-                    TAG,
-                    "ActivityManager process query gagal: ${e.message}"
-                )
+            val batteryPercent = if (batteryLevel >= 0 && batteryScale > 0) {
+                "${(batteryLevel.toDouble() / batteryScale * 100.0).roundToInt()}%"
+            } else {
+                "Tidak tersedia"
             }
 
-            // SOURCE 2: Shizuku fallback (Hanya jika ActivityManager tidak memberikan data atau ingin lebih detail)
-            // Optimasi: Lewati jika sudah ada evidence foreground dari AM untuk menghemat waktu
-            val hasForeground = evidence.values.any { it.state == "FOREGROUND" }
-            if (!hasForeground) {
-                try {
-                    val shell = ShellExecutor.runWithResult(
-                        "ps -A -o pid,uid,stat,name"
-                    )
+            val batteryStatusCode = battery?.getIntExtra(
+                BatteryManager.EXTRA_STATUS,
+                BatteryManager.BATTERY_STATUS_UNKNOWN
+            ) ?: BatteryManager.BATTERY_STATUS_UNKNOWN
 
-                    if (shell.isSuccess && shell.output.isNotBlank()) {
-                        for (line in shell.output.lines().drop(1)) {
-                            val parts = line.trim().split(Regex("\\s+"))
-                            if (parts.size < 4) continue
-
-                            val pid = parts[0].toIntOrNull() ?: continue
-                            val uid = parts[1].toIntOrNull() ?: continue
-                            val stat = parts[2]
-                            val processName = parts.drop(3).joinToString(" ")
-
-                            val packages = userPackagesByUid[uid]?.toList().orEmpty()
-                            if (packages.isEmpty()) continue
-
-                            val key = "$uid:$pid"
-                            if (!evidence.containsKey(key)) {
-                                evidence[key] = ProcessEvidence(
-                                    pid = pid,
-                                    uid = uid,
-                                    processName = processName,
-                                    packageNames = packages,
-                                    state = stat,
-                                    source = "Shizuku/ps"
-                                )
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Shizuku process fallback gagal: ${e.message}")
-                }
+            val batteryStatus = when (batteryStatusCode) {
+                BatteryManager.BATTERY_STATUS_CHARGING -> "Sedang mengisi"
+                BatteryManager.BATTERY_STATUS_FULL -> "Penuh"
+                BatteryManager.BATTERY_STATUS_DISCHARGING -> "Tidak mengisi (discharging)"
+                BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "Tidak mengisi"
+                else -> "Tidak diketahui"
             }
 
-            val output = buildString {
-                appendLine("[REALTIME_ANDROID_PROCESS_EVIDENCE]")
-                appendLine(
-                    "SOURCE=PackageManager + ActivityManager + ShizukuFallback"
-                )
-                appendLine(
-                    "USER_APP_PROCESS_COUNT=${evidence.size}"
-                )
-                appendLine()
+            val temperatureTenths =
+                battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
 
-                if (evidence.isEmpty()) {
-                    appendLine("STATUS=NO_USER_APP_PROCESS_DATA")
-                    appendLine(
-                        "MESSAGE=Android tidak memberikan data proses " +
-                        "user-app yang dapat diverifikasi."
-                    )
-                } else {
-                    // Optimasi: Urutkan dan batasi agar tidak membebani context window LLM
-                    val sortedEvidence = evidence.values
-                        .sortedWith(
-                            compareByDescending<ProcessEvidence> { it.state == "FOREGROUND" }
-                                .thenByDescending { it.state == "FOREGROUND_SERVICE" }
-                                .thenBy { it.packageNames.joinToString(",") }
-                        )
-                        .take(25)
-
-                    sortedEvidence.forEach { process ->
-                        appendLine(
-                            "PID=${process.pid} " +
-                            "UID=${process.uid} " +
-                            "PROCESS=${process.processName} " +
-                            "PACKAGES=${process.packageNames.joinToString(",")} " +
-                            "STATE=${process.state} " +
-                            "SOURCE=${process.source}"
-                        )
-                    }
-
-                    if (evidence.size > 25) {
-                        appendLine("... (dan ${evidence.size - 25} proses lainnya diabaikan demi efisiensi)")
-                    }
-                }
-
-                appendLine()
-                appendLine(
-                    "RULE=Hanya package non-system yang memiliki " +
-                    "proses aktif pada saat query."
-                )
+            val batteryTemperature = if (temperatureTenths >= 0) {
+                String.format(Locale.US, "%.1f °C", temperatureTenths / 10.0)
+            } else {
+                "Tidak tersedia"
             }
 
-            makeResult(true, output, "", 0)
+            val storage = StatFs(Environment.getExternalStorageDirectory().absolutePath)
+            val storageTotal = storage.totalBytes
+            val storageAvailable = storage.availableBytes
+            val storageUsed = (storageTotal - storageAvailable).coerceAtLeast(0L)
 
+            val connectivityManager =
+                context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val activeNetwork = connectivityManager?.activeNetwork
+
+            val capabilities = if (connectivityManager != null && activeNetwork != null) {
+                connectivityManager.getNetworkCapabilities(activeNetwork)
+            } else {
+                null
+            }
+
+            val wifiManager =
+                context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+
+            val wifiEnabled = try {
+                wifiManager?.isWifiEnabled
+            } catch (_: Exception) {
+                null
+            }
+
+            val wifiStatus = when {
+                capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ->
+                    "Aktif dan terhubung"
+                wifiEnabled == false ->
+                    "Nonaktif"
+                wifiEnabled == true &&
+                    capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true ->
+                    "Aktif, tetapi jaringan utama memakai data seluler"
+                wifiEnabled == true ->
+                    "Aktif, tetapi belum terdeteksi sebagai jaringan utama"
+                else ->
+                    "Tidak tersedia"
+            }
+
+            val cpuUsage = readCpuUsagePercent()
+            val cpuUsageText = cpuUsage?.let {
+                String.format(Locale.US, "%.1f%%", it)
+            } ?: "Tidak tersedia (statistik sistem tidak dapat dibaca)"
+
+            val manufacturer = Build.MANUFACTURER
+            val model = Build.MODEL
+            val deviceName = "$manufacturer $model".trim()
+
+            val lines = mutableListOf(
+                "Perangkat: $deviceName",
+                "Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                "Arsitektur CPU: ${Build.SUPPORTED_ABIS.joinToString(", ")}",
+                "CPU: ${Runtime.getRuntime().availableProcessors()} core tersedia; penggunaan sistem: $cpuUsageText",
+                "RAM: total ${formatGiB(totalRam)}; tersedia ${formatGiB(availableRam)}; digunakan $usedRamText",
+                "Baterai: $batteryPercent; status: $batteryStatus",
+                "Suhu baterai: $batteryTemperature",
+                "Penyimpanan internal pengguna: total ${formatGiB(storageTotal)}; tersedia ${formatGiB(storageAvailable)}; digunakan ${formatGiB(storageUsed)}",
+                "Wi-Fi: $wifiStatus"
+            )
+
+            val requested = try {
+                org.json.JSONObject(args)
+                    .optString("sections", "all")
+                    .lowercase(Locale.US)
+                    .split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            } catch (_: Exception) {
+                setOf("all")
+            }
+
+            val validSections = setOf(
+                "device", "cpu", "ram", "battery", "storage", "network"
+            )
+            val sections = if (requested.isEmpty() || "all" in requested) {
+                validSections
+            } else {
+                requested.intersect(validSections)
+            }
+
+            if (sections.isEmpty()) {
+                return makeResult(false, "Kategori device_info tidak valid.")
+            }
+
+            val selected = lines.filter { line ->
+                ("device" in sections && (
+                    line.startsWith("Perangkat:") ||
+                    line.startsWith("Android:") ||
+                    line.startsWith("Arsitektur CPU:")
+                )) ||
+                ("cpu" in sections && line.startsWith("CPU:")) ||
+                ("ram" in sections && line.startsWith("RAM:")) ||
+                ("battery" in sections && (
+                    line.startsWith("Baterai:") ||
+                    line.startsWith("Suhu baterai:")
+                )) ||
+                ("storage" in sections && line.startsWith("Penyimpanan:")) ||
+                ("network" in sections && line.startsWith("Wi-Fi:"))
+            }
+
+            makeResult(true, selected.joinToString("\n"))
         } catch (e: Exception) {
-            Log.e(TAG, "list_processes gagal", e)
-
+            Log.e(TAG, "Gagal membaca informasi perangkat", e)
             makeResult(
                 false,
-                "REALTIME_PROCESS_QUERY_FAILED: ${e.message}",
+                "Gagal membaca informasi perangkat: ${e.javaClass.simpleName}: ${e.message ?: "tidak ada detail"}",
                 e.stackTraceToString(),
                 1
             )
         }
     }
 
+    
+private fun formatGiB(bytes: Long): String {
+        return String.format(Locale.US, "%.2f GiB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+    }
+
+    private fun readCpuUsagePercent(): Double? {
+        return try {
+            // Total jiffies proses ini sendiri (utime+stime) dari /proc/self/stat.
+            fun readSelfTicks(): Long? {
+                return try {
+                    val raw = File("/proc/self/stat").readText()
+                    val rest = raw.substringAfterLast(')').trim().split(Regex("\\s+"))
+                    // Setelah ')' field dimulai dari state (field ke-3): utime=14 -> idx 11, stime=15 -> idx 12
+                    rest[11].toLong() + rest[12].toLong()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            fun readSnapshot(label: String): LongArray? {
+                val result = ShellExecutor.runWithResult("head -n 1 /proc/stat")
+                Log.i(
+                    TAG,
+                    "CPU_DIAG snap=$label ok=${result.isSuccess} exit=${result.exitCode} " +
+                        "timeout=${result.isTimeout} shizuku=${ShizukuHelper.isShizukuAvailable() && ShizukuHelper.hasPermission()} raw=[${result.output.take(160).replace("\n", "\\n")}]"
+                )
+                if (!result.isSuccess) return null
+                val line = result.output.lineSequence()
+                    .firstOrNull { it.trim().startsWith("cpu ") }
+                    ?: return null
+
+                val fields = line.trim().split(Regex("\\s+"))
+                if (fields.firstOrNull() != "cpu") return null
+
+                val counters = fields.drop(1).take(8).mapNotNull { it.toLongOrNull() }
+                if (counters.size < 4) return null
+
+                val total = counters.sum()
+                val idle = counters[3] + (counters.getOrNull(4) ?: 0L)
+                return longArrayOf(total, idle)
+            }
+
+            val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+            val before = readSnapshot("before") ?: return null
+            val tBefore = System.currentTimeMillis()
+            val selfBefore = readSelfTicks()
+            Thread.sleep(1000)
+            val after = readSnapshot("after") ?: return null
+            val tAfter = System.currentTimeMillis()
+            val selfAfter = readSelfTicks()
+
+            val totalDelta = after[0] - before[0]
+            val idleDelta = after[1] - before[1]
+            val selfDelta = if (selfBefore != null && selfAfter != null) selfAfter - selfBefore else -1L
+            val selfShare = if (selfDelta >= 0L && totalDelta > 0L) selfDelta.toDouble() / totalDelta.toDouble() * 100.0 else -1.0
+            val pct = if (totalDelta <= 0L) null else
+                (((totalDelta - idleDelta).coerceAtLeast(0L).toDouble() / totalDelta.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+
+            Log.i(
+                TAG,
+                "CPU_DIAG result pct=$pct tBefore=$tBefore tAfter=$tAfter wallMs=${tAfter - tBefore} " +
+                    "before=${before.contentToString()} after=${after.contentToString()} " +
+                    "totalDelta=$totalDelta idleDelta=$idleDelta selfTicksDelta=$selfDelta " +
+                    "selfSharePct=${String.format(Locale.US, "%.1f", selfShare)} " +
+                    "thread=${Thread.currentThread().name} mainThread=$onMain"
+            )
+            pct
+        } catch (e: Exception) {
+            Log.e(TAG, "CPU_DIAG exception ${e.javaClass.simpleName}: ${e.message}")
+            null
+        }
+    }
+    private fun executeAppResourceSnapshot(args: String): ToolResult {
+        val packageName = extractJsonString(args, "packageName").trim()
+        val result = AppResourceCollector.collect(packageName)
+
+        return makeResult(
+            result.isSuccess,
+            result.output,
+            if (result.isSuccess) "" else result.output,
+            if (result.isSuccess) 0 else 1
+        )
+    }
+
     private fun executeReadScreen(): ToolResult {
-        Log.d("SynapticA11y", "executeReadScreen CALLED")
+        Log.d(TAG, "executeReadScreen CALLED")
 
         val service = SynapticAccessibilityService.instance
 
         if (service == null) {
-            Log.d("SynapticA11y", "Accessibility Service NULL")
-
+            Log.d(TAG, "Accessibility Service NULL")
             return makeResult(
                 false,
                 "Accessibility Service belum aktif."
@@ -499,75 +472,9 @@ class ToolExecutor(context: Context) {
 
         val dump = service.dumpCurrentScreen()
 
-        Log.d(
-            "SynapticA11y",
-            "SCREEN_DUMP:\n$dump"
-        )
+        Log.d(TAG, "SCREEN_DUMP length=${dump.length}")
 
         return makeResult(true, dump)
-    }
-
-    private fun executeDeviceAnalysis(): ToolResult {
-        return try {
-            val snapshot = deviceMonitor.getSnapshot()
-            val analysis = performanceAnalyzer.analyze(snapshot)
-
-            val text = buildString {
-                appendLine("Severity: ${analysis.severity}")
-                appendLine()
-                appendLine(analysis.summary)
-
-                if (analysis.recommendations.isNotEmpty()) {
-                    appendLine()
-                    appendLine("Rekomendasi:")
-
-                    analysis.recommendations.forEach {
-                        appendLine("- $it")
-                    }
-                }
-            }
-
-            makeResult(true, text, "", 0)
-
-        } catch (e: Exception) {
-            makeResult(
-                false,
-                "Analisis gagal: ${e.message}"
-            )
-        }
-    }
-
-    private fun executeDeepSnapshot(): ToolResult {
-        if (!ShizukuHelper.isShizukuAvailable() || !ShizukuHelper.hasPermission()) {
-            return makeResult(false, "Deep snapshot butuh izin Shizuku yang belum aktif.", "", -1)
-        }
-
-        val sections = linkedMapOf(
-            "BATTERY" to "dumpsys battery",
-            "MEMINFO" to "dumpsys meminfo",
-            "CPUINFO" to "dumpsys cpuinfo",
-            "PROCESSES" to "dumpsys activity processes",
-            "NETSTATS" to "dumpsys netstats detail",
-            "PACKAGES" to "pm list packages -f -u"
-        )
-
-        val combined = buildString {
-            for ((label, cmd) in sections) {
-                appendLine("=== $label ===")
-                val res = ShellExecutor.runWithResult(cmd)
-                appendLine(if (res.output.isNotBlank()) res.output else "(kosong)")
-                appendLine()
-            }
-        }.trim()
-
-        return try {
-            val event = SystemEvent(type = "DEEP_SNAPSHOT", value = combined)
-            SynapticDatabase.getInstance(context).systemEventDao().insert(event)
-            makeResult(true, "Snapshot tersimpan (${combined.length} karakter).\n\n$combined")
-        } catch (e: Exception) {
-            Log.e(TAG, "Gagal simpan deep snapshot", e)
-            makeResult(false, "Snapshot dijalankan tapi gagal disimpan ke database: ${e.message}", "", -1)
-        }
     }
 
     private fun makeResult(
@@ -584,32 +491,12 @@ class ToolExecutor(context: Context) {
         }
     }
 
-    fun getDeviceDiagnosticContext(): String {
-        val s = deviceMonitor.getSnapshot()
-        // Menggunakan field yang ada di DeviceSnapshot
-        val ramUsedGb = (s.ramTotalBytes - s.ramFreeBytes) / 1e9f
-        val ramTotalGb = s.ramTotalBytes / 1e9f
-        val storageFreeGb = s.storageFreeBytes / 1e9f
-        val storageTotalGb = s.storageTotalBytes / 1e9f
-        
-        return """
-[REALTIME_SYSTEM_EVIDENCE]
-BATERAI: ${s.batteryLevel}% (Charging=${s.isCharging})
-MEMORI: ${"%.1f".format(ramUsedGb)}GB/${"%.1f".format(ramTotalGb)}GB (${"%.1f".format(s.ramUsedPercent)}%)
-STORAGE: ${"%.1f".format(storageFreeGb)}GB/${"%.1f".format(storageTotalGb)}GB free
-CPU_SUHU: ${s.cpuTempCelsius}°C
-GPU_LOAD: ${if (s.gpuBusyPercent >= 0) "${s.gpuBusyPercent}%" else "N/A"} (${s.gpuTemperatureCelsius}°C)
-AKTIF: ${s.foregroundApp}
-""".trimIndent()
-    }
-
     companion object {
         private const val TAG = "ToolExecutor"
 
         private val HARDCODED_BLACKLIST = setOf(
             "rm -rf /",
             "rm -rf /*",
-            "format",
             "mkfs",
             "dd if=",
             ":(){ :|:& };:",
@@ -619,4 +506,3 @@ AKTIF: ${s.foregroundApp}
         )
     }
 }
-
