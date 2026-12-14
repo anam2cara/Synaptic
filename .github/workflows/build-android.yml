@@ -7,6 +7,8 @@ on:
 
 jobs:
   build-android:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -46,9 +48,17 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: synaptic-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+      - name: Publish APK as GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="synaptic-debug-latest"
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$tag"
+          notes="Built from commit $GITHUB_SHA. Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" app/build/outputs/apk/debug/app-debug.apk --clobber
+            gh release edit "$tag" --title "Synaptic latest debug APK" --notes "$notes"
+          else
+            gh release create "$tag" app/build/outputs/apk/debug/app-debug.apk --title "Synaptic latest debug APK" --notes "$notes" --prerelease
+          fi

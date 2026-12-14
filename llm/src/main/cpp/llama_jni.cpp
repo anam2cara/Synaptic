@@ -280,6 +280,9 @@ Java_com_synaptic_ai_llm_LlamaJNI_loadModel(JNIEnv* env, jobject, jstring modelP
 
         mparams.n_gpu_layers = nGpuLayers;
 
+        // Device list must remain alive through model loading.
+        ggml_backend_dev_t vulkanDevices[2] = { nullptr, nullptr };
+
         if (nGpuLayers > 0) {
              LOGI("[VULKAN] Probing for GPU device...");
              ggml_backend_dev_t vulkanDevice = nullptr;
@@ -294,8 +297,8 @@ Java_com_synaptic_ai_llm_LlamaJNI_loadModel(JNIEnv* env, jobject, jstring modelP
                 }
             }
             if (vulkanDevice) {
-                ggml_backend_dev_t devices[] = { vulkanDevice, nullptr };
-                mparams.devices = devices;
+                vulkanDevices[0] = vulkanDevice;
+                mparams.devices = vulkanDevices;
                 LOGI("[VULKAN] Explicitly using device: %s", ggml_backend_dev_name(vulkanDevice));
             }
         }
