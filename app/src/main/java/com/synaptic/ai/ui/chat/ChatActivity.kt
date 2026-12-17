@@ -51,7 +51,7 @@ class ChatActivity : ComponentActivity() {
         val demoMode = intent.getBooleanExtra(EXTRA_DEMO_MODE, false)
         setContent {
             SynapticTheme {
-                MainNavigation(demoMode = demoMode)
+                com.synaptic.ai.ui.mockup.SynapticMockupScreen(viewModel = viewModel(), demoMode = demoMode)
             }
         }
     }
@@ -60,92 +60,50 @@ class ChatActivity : ComponentActivity() {
 const val EXTRA_DEMO_MODE = "demoMode"
 
 sealed class Screen(val label: String, val icon: ImageVector) {
+    object Home : Screen("Home", Icons.Default.Home)
     object Chat : Screen("Chat", Icons.Default.ChatBubble)
-    object Shell : Screen("Shell", Icons.Default.Terminal)
+    object Models : Screen("Models", Icons.Default.Memory)
+    object Shell : Screen("Tools", Icons.Default.Build)
     object Settings : Screen("Settings", Icons.Default.Settings)
 }
 
 @Composable
-fun LlmStatusBadge(viewModel: ChatViewModel) {
+fun LlmStatusBadge(viewModel: ChatViewModel, onClick: () -> Unit) {
     val info by viewModel.llmInfo.collectAsState()
     val uiState by viewModel.uiState.observeAsState(ChatViewModel.UiState.IDLE)
-
     val isLoading = uiState == ChatViewModel.UiState.LOADING_MODEL
-    
-    // Logika "Toaster": Tampil melayang dengan background tegas ala System Toast
-    if (info != null || isLoading) {
-        Surface(
-            color = if (isLoading) Color(0xFF1B5E20) // Hijau Tua (Loading)
-                    else Color(0xFF121212).copy(alpha = 0.95f), // Hitam Gahar (Ready)
-            shape = RoundedCornerShape(12.dp), // Sudut lebih tegas
-            border = BorderStroke(1.5.dp, if (isLoading) Color(0xFF4CAF50) else Color(0xFF37474F)),
-            shadowElevation = 10.dp,
-            modifier = Modifier
-                .height(42.dp) // Lebih tinggi agar font bisa besar
-                .padding(vertical = 2.dp)
+
+    Surface(
+        onClick = onClick,
+        color = if (isLoading) SynapticColors.Surface3 else SynapticColors.Surface1,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, SynapticColors.Border2),
+        modifier = Modifier.height(38.dp).padding(vertical = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 3.dp,
-                        color = Color.White
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "SEDANG MEMUAT...", 
-                        fontSize = 14.sp, // Ukuran font lebih besar
-                        fontWeight = FontWeight.Black,
-                        color = Color.White,
-                        letterSpacing = 1.2.sp
-                    )
-                } else info?.let {
-                    // Ikon Status Dinamis (Lebih besar)
-                    Icon(
-                        imageVector = if (it.useGpu) Icons.Default.Bolt else Icons.Default.Memory,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (it.useGpu) Color(0xFFFFEA00) else Color(0xFF03A9F4)
-                    )
-                    
-                    Spacer(Modifier.width(12.dp))
-                    
-                    // Teks Model (Font BESAR & TEBAL)
-                    val modelDisplayName = it.name.substringAfterLast("/")
-                                           .replace(".gguf", "", ignoreCase = true)
-                                           .replace("-", " ")
-                                           .uppercase()
-                    
-                    Text(
-                        text = modelDisplayName,
-                        fontSize = 15.sp, // Font jauh lebih besar
-                        fontWeight = FontWeight.Black,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    
-                    // Pemisah Vertikal
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .width(2.dp)
-                            .height(20.dp)
-                            .background(Color.White.copy(alpha = 0.2f))
-                    )
-                    
-                    // Backend Tag (Font Besar)
-                    Text(
-                        text = if (it.useGpu) "VULKAN" else "CPU",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (it.useGpu) Color(0xFFFFEA00) else Color(0xFF03A9F4)
-                    )
-                }
+            if (isLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = SynapticColors.Accent)
+            } else {
+                Icon(
+                    imageVector = if (info?.useGpu == true) Icons.Default.Bolt else Icons.Default.Memory,
+                    contentDescription = null,
+                    tint = if (info == null) SynapticColors.Text3 else SynapticColors.Accent,
+                    modifier = Modifier.size(15.dp)
+                )
             }
+            Text(
+                text = info?.name?.substringAfterLast('/')?.removeSuffix(".gguf") ?: if (isLoading) "Loading model" else "Pilih model",
+                color = SynapticColors.Text1,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(Icons.Default.KeyboardArrowDown, null, tint = SynapticColors.Text3, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -153,24 +111,22 @@ fun LlmStatusBadge(viewModel: ChatViewModel) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = false) {
-    var currentScreen by remember { mutableStateOf<Screen>(Screen.Chat) }
+    var currentScreen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var importedModelsRevision by remember { mutableIntStateOf(0) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     
-    var isImporting by remember { mutableStateOf(false) }
-    
     val modelPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let {
             scope.launch {
-                isImporting = true
                 val fileName = it.lastPathSegment?.substringAfterLast('/') ?: "imported_model.gguf"
                 val result = ImportModelHelper.importModel(context, it, fileName)
-                isImporting = false
                 
                 result.onSuccess { path ->
+                    importedModelsRevision++
                     Toast.makeText(context, "Model berhasil diimpor: ${File(path).name}", Toast.LENGTH_LONG).show()
                     viewModel.initModel() // Force reload after import
                 }.onFailure { e ->
@@ -337,30 +293,6 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
                     }
                 }
                 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                
-                NavigationDrawerItem(
-                    label = { 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (isImporting) "Mengimpor..." else "Import Model GGUF", fontSize = 14.sp)
-                            if (isImporting) {
-                                Spacer(Modifier.width(12.dp))
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            }
-                        }
-                    },
-                    selected = false,
-                    onClick = { 
-                        if (!isImporting) {
-                            scope.launch { drawerState.close() }
-                            modelPicker.launch("application/octet-stream")
-                        }
-                    },
-                    icon = { Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(20.dp)) },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.padding(8.dp),
-                    colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent)
-                )
             }
         }
     ) {
@@ -369,9 +301,15 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
                 TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Synaptic", fontSize = 20.sp, fontWeight = FontWeight.Black)
-                            Spacer(Modifier.width(12.dp))
-                            LlmStatusBadge(viewModel)
+                            Text(
+                                text = if (currentScreen == Screen.Home) "Synaptic" else currentScreen.label,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            if (currentScreen == Screen.Chat) {
+                                Spacer(Modifier.width(12.dp))
+                                LlmStatusBadge(viewModel) { currentScreen = Screen.Models }
+                            }
                         }
                     },
                     navigationIcon = {
@@ -403,7 +341,7 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
                             modifier = Modifier.navigationBarsPadding().height(64.dp),
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
-                            listOf(Screen.Chat, Screen.Shell, Screen.Settings).forEach { screen ->
+                            listOf(Screen.Home, Screen.Chat, Screen.Models, Screen.Shell, Screen.Settings).forEach { screen ->
                                 val selected = currentScreen == screen
                                 NavigationBarItem(
                                     selected = selected,
@@ -438,7 +376,16 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
         ) { padding ->
             Box(modifier = Modifier.padding(padding).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 when (currentScreen) {
+                    Screen.Home -> HomeScreen(
+                        viewModel = viewModel,
+                        onOpenModels = { currentScreen = Screen.Models }
+                    )
                     Screen.Chat -> ChatScreen(viewModel, demoMode = demoMode)
+                    Screen.Models -> ModelsScreen(
+                        viewModel = viewModel,
+                        onImportModel = { modelPicker.launch(arrayOf("*/*")) },
+                        importRefreshKey = importedModelsRevision
+                    )
                     Screen.Shell -> ShellScreen()
                     Screen.Settings -> SettingsScreen()
                 }

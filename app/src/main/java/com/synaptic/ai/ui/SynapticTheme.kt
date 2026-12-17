@@ -14,22 +14,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object SynapticColors {
-    val Background = Color(0xFF0B0B0E) // Deeper Dark
-    val Surface1 = Color(0xFF14141A)   // Claude-like surface
-    val Surface2 = Color(0xFF1C1C24)
-    val Surface3 = Color(0xFF252530)
-    val Accent = Color(0xFF8B7AF9)     // Slightly softer violet
-    val Accent2 = Color(0xFF6E5DF0)
-    val AccentDim = Color(0x1A8B7AF9)
-    val Text1 = Color(0xFFF0F0F5)      // Off-white
-    val Text2 = Color(0xFFA0A0B8)      // Muted
-    val Text3 = Color(0xFF60607A)      // Muted more
-    val Danger = Color(0xFFFF5C5C)
-    val Warning = Color(0xFFFFB347)
-    val Success = Color(0xFF4ADE80)
-    val Info = Color(0xFF60A5FA)
-    val Border = Color(0x0FFFFFFF)
-    val Border2 = Color(0x1AFFFFFF)
+    val Background = Color(0xFF0B0B11)
+    val Surface1 = Color(0xFF151520)
+    val Surface2 = Color(0xFF1C1C2A)
+    val Surface3 = Color(0xFF242436)
+    val Accent = Color(0xFF746BFF)
+    val Accent2 = Color(0xFF554CE4)
+    val AccentDim = Color(0x29746BFF)
+    val Text1 = Color(0xFFF3F3F8)
+    val Text2 = Color(0xFF9898AE)
+    val Text3 = Color(0xFF6E6E84)
+    val Danger = Color(0xFFEF4444)
+    val Warning = Color(0xFFFFB43A)
+    val Success = Color(0xFF22C55E)
+    val Info = Color(0xFF7AB3FF)
+    val Border = Color(0x14FFFFFF)
+    val Border2 = Color(0x24FFFFFF)
 }
 
 val SynapticTypography = Typography(
@@ -72,7 +72,7 @@ val SynapticTypography = Typography(
 
 @Composable
 fun SynapticTheme(
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current

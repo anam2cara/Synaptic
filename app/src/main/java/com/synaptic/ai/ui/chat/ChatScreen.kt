@@ -6,6 +6,8 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -65,8 +67,43 @@ fun ChatScreen(viewModel: ChatViewModel, demoMode: Boolean = false) {
     val messages by viewModel.messages.observeAsState(emptyList())
     val uiState by viewModel.uiState.observeAsState(ChatViewModel.UiState.IDLE)
     val streamingText by viewModel.outputFlow.collectAsStateWithLifecycle()
+    val generationSpeed by viewModel.generationSpeed.collectAsStateWithLifecycle()
     val pendingAction by viewModel.pendingAction.observeAsState()
     val errorMsg by viewModel.errorMessage.observeAsState()
+
+    ChatScreenContent(
+        messages = messages,
+        uiState = uiState,
+        streamingText = streamingText,
+        generationSpeed = generationSpeed,
+        pendingAction = pendingAction,
+        errorMsg = errorMsg,
+        onSendMessage = { viewModel.sendMessage(it) },
+        onStopGeneration = { viewModel.stopGeneration() },
+        onClearError = { viewModel.clearError() },
+        onConfirmAction = { viewModel.confirmAction() },
+        onRejectAction = { viewModel.rejectAction() },
+        onEditMessage = { msg, newText -> viewModel.editMessage(msg, newText) },
+        onRegenerateLastMessage = { viewModel.regenerateLastMessage() }
+    )
+}
+
+@Composable
+fun ChatScreenContent(
+    messages: List<ChatMessage>,
+    uiState: ChatViewModel.UiState,
+    streamingText: String,
+    generationSpeed: Double?,
+    pendingAction: ChatViewModel.PendingAction?,
+    errorMsg: String?,
+    onSendMessage: (String) -> Unit,
+    onStopGeneration: () -> Unit,
+    onClearError: () -> Unit,
+    onConfirmAction: () -> Unit,
+    onRejectAction: () -> Unit,
+    onEditMessage: (ChatMessage, String) -> Unit,
+    onRegenerateLastMessage: () -> Unit
+) {
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -109,7 +146,13 @@ fun ChatScreen(viewModel: ChatViewModel, demoMode: Boolean = false) {
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty() && streamingText.isEmpty()) {
-                ChatEmptyState()
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Pilih model lokal lalu mulai percakapan",
+                        color = SynapticColors.Text3,
+                        fontSize = 14.sp
+                    )
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -121,18 +164,23 @@ fun ChatScreen(viewModel: ChatViewModel, demoMode: Boolean = false) {
                         ChatBubble(
                             message = message,
                             context = context,
-                            onEdit = { viewModel.editMessage(message, it) },
-                            onRegenerate = { viewModel.regenerateLastMessage() }
+                            onEdit = { onEditMessage(message, it) },
+                            onRegenerate = { onRegenerateLastMessage() }
                         )
                     }
                     if (streamingText.isNotEmpty()) {
                         item {
-                            ChatBubble(
-                                message = ChatMessage("", "assistant", streamingText),
-                                context = context,
-                                isStreaming = true
-                            )
+                            Column {
+                                ChatBubble(
+                                    message = ChatMessage("", "assistant", streamingText),
+                                    context = context,
+                                    isStreaming = true
+                                )
+                                GenerationMetric(generationSpeed)
+                            }
                         }
+                    } else if (generationSpeed != null && messages.lastOrNull()?.role == "assistant") {
+                        item { GenerationMetric(generationSpeed) }
                     }
                 }
             }
@@ -169,7 +217,7 @@ fun ChatScreen(viewModel: ChatViewModel, demoMode: Boolean = false) {
                     containerColor = SynapticColors.Danger,
                     contentColor = Color.White,
                     action = {
-                        TextButton(onClick = { viewModel.clearError() }) {
+                        TextButton(onClick = { onClearError() }) {
                             Text("OK", color = Color.White)
                         }
                     }
@@ -187,57 +235,29 @@ fun ChatScreen(viewModel: ChatViewModel, demoMode: Boolean = false) {
 
         if (uiState == ChatViewModel.UiState.AWAITING_CONFIRM && pendingAction != null) {
             ConfirmBar(
-                command = pendingAction?.displayCommand ?: "",
-                onConfirm = { viewModel.confirmAction() },
-                onCancel = { viewModel.rejectAction() }
+                command = pendingAction.displayCommand,
+                onConfirm = { onConfirmAction() },
+                onCancel = { onRejectAction() }
             )
         }
 
         ChatInputBar(
-            isGenerating = uiState == ChatViewModel.UiState.GENERATING,
-            onSend = { viewModel.sendMessage(it) },
-            onStop = { viewModel.stopGeneration() }
+            isGenerating = uiState == ChatViewModel.UiState.GENERATING || uiState == ChatViewModel.UiState.LOADING_MODEL,
+            onSend = { onSendMessage(it) },
+            onStop = { onStopGeneration() }
         )
     }
 }
 
 @Composable
-private fun ChatEmptyState() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            modifier = Modifier.size(64.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.primaryContainer
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Default.Psychology, 
-                    null, 
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer, 
-                    modifier = Modifier.size(32.dp)
-                )
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text(
-            "Apa yang bisa saya bantu?", 
-            color = MaterialTheme.colorScheme.onBackground, 
-            fontSize = 20.sp, 
-            fontWeight = FontWeight.Black
-        )
-        Text(
-            "Tanya apa saja, lampirkan file, atau pantau performa perangkat Anda secara real-time.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 14.sp,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            lineHeight = 20.sp,
-            modifier = Modifier.padding(top = 12.dp)
-        )
-    }
+private fun GenerationMetric(tokensPerSecond: Double?) {
+    if (tokensPerSecond == null) return
+    Text(
+        text = "${String.format(Locale.US, "%.1f", tokensPerSecond)} tok/s",
+        color = SynapticColors.Text3,
+        fontSize = 11.sp,
+        modifier = Modifier.padding(start = 12.dp, top = 4.dp)
+    )
 }
 
 @Composable
@@ -359,12 +379,13 @@ private fun ChatBubble(
         Box {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 300.dp)
+                    .widthIn(max = 340.dp)
                     .wrapContentWidth()
                     .clip(bubbleShape)
-                    .background(
-                        if (isUser) MaterialTheme.colorScheme.primary 
-                        else MaterialTheme.colorScheme.surfaceVariant
+                    .background(if (isUser) SynapticColors.Accent else SynapticColors.Surface1)
+                    .border(
+                        BorderStroke(1.dp, if (isUser) SynapticColors.Accent.copy(alpha = 0.55f) else SynapticColors.Border2),
+                        bubbleShape
                     )
                     .combinedClickable(
                         enabled = !isStreaming && !isEditing,
@@ -375,8 +396,8 @@ private fun ChatBubble(
             ) {
                 if (!isUser) {
                     Text(
-                        text = "SYNAPTIC",
-                        color = MaterialTheme.colorScheme.primary,
+                        text = "SYNAPTIC · LOKAL",
+                        color = SynapticColors.Success,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Black,
                         letterSpacing = 1.sp,
@@ -416,8 +437,7 @@ private fun ChatBubble(
                         }
                     }
                 } else {
-                    val contentColor = if (isUser) MaterialTheme.colorScheme.onPrimary 
-                                     else MaterialTheme.colorScheme.onSurfaceVariant
+                    val contentColor = if (isUser) Color.White else SynapticColors.Text1
                     val contentSize = 15.sp
                     val contentLineHeight = 22.sp
 
@@ -576,9 +596,10 @@ private fun ChatInputBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 2.dp
+        shape = RoundedCornerShape(24.dp),
+        color = SynapticColors.Surface1,
+        border = BorderStroke(1.dp, SynapticColors.Border2),
+        tonalElevation = 0.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -616,7 +637,9 @@ private fun ChatInputBar(
                     unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = MaterialTheme.colorScheme.primary
+                    focusedTextColor = SynapticColors.Text1,
+                    unfocusedTextColor = SynapticColors.Text1,
+                    cursorColor = SynapticColors.Accent
                 )
             )
 
@@ -626,7 +649,8 @@ private fun ChatInputBar(
                         .size(40.dp)
                         .clip(CircleShape)
                         .clickable { onStop() },
-                    color = MaterialTheme.colorScheme.errorContainer
+                    color = SynapticColors.Danger.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, SynapticColors.Danger.copy(alpha = 0.55f))
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -646,15 +670,13 @@ private fun ChatInputBar(
                             onSend(text)
                             text = ""
                         },
-                    color = if (text.isNotBlank()) MaterialTheme.colorScheme.primary 
-                            else MaterialTheme.colorScheme.surface
+                    color = if (text.isNotBlank()) SynapticColors.Accent else SynapticColors.Surface3
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Default.ArrowUpward, 
                             null, 
-                            tint = if (text.isNotBlank()) MaterialTheme.colorScheme.onPrimary 
-                                   else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                            tint = if (text.isNotBlank()) Color.White else SynapticColors.Text3,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -763,5 +785,45 @@ private fun PreviewBottomNav() {
                 )
             }
         }
+    }
+}
+
+@Preview(
+    name = "Chat Screen Preview",
+    showBackground = true,
+    widthDp = 360,
+    heightDp = 800
+)
+@Composable
+private fun ChatScreenContentPreview() {
+    SynapticTheme {
+        ChatScreenContent(
+            messages = listOf(
+                ChatMessage(
+                    sessionId = "preview",
+                    role = "user",
+                    content = "Halo Synaptic, bagaimana cara optimize CPU?",
+                    timestamp = System.currentTimeMillis() - 60000
+                ),
+                ChatMessage(
+                    sessionId = "preview",
+                    role = "assistant",
+                    content = "Gunakan backend Vulkan dan pastikan thread pool disesuaikan dengan core perangkat Anda.",
+                    timestamp = System.currentTimeMillis()
+                )
+            ),
+            uiState = ChatViewModel.UiState.IDLE,
+            streamingText = "",
+            generationSpeed = 24.5,
+            pendingAction = null,
+            errorMsg = null,
+            onSendMessage = {},
+            onStopGeneration = {},
+            onClearError = {},
+            onConfirmAction = {},
+            onRejectAction = {},
+            onEditMessage = { _, _ -> },
+            onRegenerateLastMessage = {}
+        )
     }
 }

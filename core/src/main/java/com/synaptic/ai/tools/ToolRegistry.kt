@@ -107,6 +107,25 @@ object ToolRegistry {
             return "Argument tool kosong: ${tool.name}"
         }
 
+        val argumentObject = runCatching {
+            com.google.gson.JsonParser.parseString(args)
+                .takeIf { it.isJsonObject }
+                ?.asJsonObject
+        }.getOrNull() ?: return "Argument tool ${tool.name} harus berupa JSON object."
+
+        val requiredStringArguments = when (tool.name) {
+            "shell" -> listOf("command")
+            "app_resource_snapshot" -> listOf("packageName")
+            "save_memory" -> listOf("key", "value")
+            else -> emptyList()
+        }
+        for (argumentName in requiredStringArguments) {
+            val value = argumentObject.get(argumentName)
+            if (value == null || !value.isJsonPrimitive || !value.asJsonPrimitive.isString || value.asString.isBlank()) {
+                return "Argument '$argumentName' wajib diisi untuk tool ${tool.name}."
+            }
+        }
+
         return null
     }
 }

@@ -5,7 +5,7 @@ class LlamaJNI {
 
     interface StreamCallback {
         fun onToken(token: String)
-        fun onComplete()
+        fun onComplete(stopReason: String, promptTokens: Int, generatedTokens: Int, durationMs: Long)
         fun onError(message: String)
     }
 
@@ -31,10 +31,12 @@ class LlamaJNI {
 
     external fun getModelMetadata(modelPath: String): ModelMetadata?
     external fun loadModel(modelPath: String, nGpuLayers: Int, nCtx: Int): Boolean
-    external fun generateStream(prompt: String, grammar: String?, maxTokens: Int, callback: StreamCallback)
+    external fun applyChatTemplate(roles: Array<String>, contents: Array<String>): String?
+    external fun generateStream(prompt: String, grammar: String?, maxTokens: Int, generationId: Long, callback: StreamCallback)
     external fun freeModel()
     external fun isLoaded(): Boolean
     external fun clearCache()
+    external fun beginGeneration(): Long
     external fun stopGeneration()
 }
 

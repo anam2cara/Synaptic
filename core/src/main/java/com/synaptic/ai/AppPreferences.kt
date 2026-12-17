@@ -2,6 +2,7 @@ package com.synaptic.ai
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.security.MessageDigest
 
 class AppPreferences(context: Context) {
 
@@ -14,13 +15,12 @@ class AppPreferences(context: Context) {
         const val KEY_PGVECTOR_API_KEY = "pgvector_api_key"
         const val KEY_N8N_WEBHOOK_URL = "n8n_webhook_url"
         const val KEY_N8N_API_KEY = "n8n_api_key"
-        const val DEFAULT_MODEL_PATH = "/storage/emulated/0/Documents/Berkas_lain/LLM_model/LFM2.5-1.2B-Thinking-Q4_K_M.gguf"
     }
 
     private val prefs: SharedPreferences? = context.getSharedPreferences("synaptic_prefs", Context.MODE_PRIVATE)
 
     var modelPath: String
-        get() = sanitizePath(prefs?.getString(KEY_MODEL_PATH, DEFAULT_MODEL_PATH) ?: DEFAULT_MODEL_PATH)
+        get() = sanitizePath(prefs?.getString(KEY_MODEL_PATH, "") ?: "")
         set(path) {
             prefs?.edit()?.putString(KEY_MODEL_PATH, sanitizePath(path))?.apply()
         }
@@ -47,6 +47,26 @@ class AppPreferences(context: Context) {
         set(value) {
             prefs?.edit()?.putBoolean(KEY_USE_GPU_BACKEND, value)?.apply()
         }
+
+    fun modelContextSize(modelPath: String): Int =
+        prefs?.getInt(modelSettingKey(modelPath, "context"), 0) ?: 0
+
+    fun setModelContextSize(modelPath: String, value: Int) {
+        prefs?.edit()?.putInt(modelSettingKey(modelPath, "context"), value.coerceIn(0, 8192))?.apply()
+    }
+
+    fun modelUsesVulkan(modelPath: String): Boolean =
+        prefs?.getBoolean(modelSettingKey(modelPath, "vulkan"), useGpuBackend) ?: useGpuBackend
+
+    fun setModelUsesVulkan(modelPath: String, value: Boolean) {
+        prefs?.edit()?.putBoolean(modelSettingKey(modelPath, "vulkan"), value)?.apply()
+    }
+
+    private fun modelSettingKey(modelPath: String, setting: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(modelPath.toByteArray(Charsets.UTF_8))
+        val pathKey = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "model_${setting}_$pathKey"
+    }
 
     var pgVectorUrl: String
         get() = sanitizePath(prefs?.getString(KEY_PGVECTOR_URL, "") ?: "")

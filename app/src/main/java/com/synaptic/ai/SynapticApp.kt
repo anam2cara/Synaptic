@@ -7,6 +7,7 @@ import com.synaptic.ai.llm.LlmManager
 import com.synaptic.ai.tools.ShizukuHelper
 
 class SynapticApp : Application() {
+    // SYNAPTIC_MODEL_LIFECYCLE_STABLE_V1
 
     private var securePrefs: SharedPreferences? = null
     private var database: SynapticDatabase? = null
@@ -33,8 +34,10 @@ class SynapticApp : Application() {
 
     override fun onLowMemory() {
         super.onLowMemory()
-        LlmManager.getInstance().freeModel()
+        // Do not unload the process-wide model automatically on this callback.
+        // Android may still reclaim the process if system memory is critically low.
     }
+
 
     fun getSecurePrefs(): SharedPreferences? = securePrefs
 

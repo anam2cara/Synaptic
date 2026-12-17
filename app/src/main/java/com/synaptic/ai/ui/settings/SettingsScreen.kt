@@ -42,8 +42,8 @@ fun SettingsScreen() {
 
         Section("KECERDASAN BUATAN") {
             SettingToggle(
-                "System Graphics Driver",
-                "Gunakan GPU (Vulkan) untuk respon lebih cepat. Matikan jika aplikasi sering keluar sendiri.",
+                "Akselerasi GPU Vulkan",
+                "Aktifkan Vulkan sebagai backend bawaan untuk model. Matikan bila perangkat tidak stabil; tiap model bisa diatur lagi di tab Models.",
                 useGpu,
                 onCheckedChange = { useGpu = it; prefs.useGpuBackend = it }
             )

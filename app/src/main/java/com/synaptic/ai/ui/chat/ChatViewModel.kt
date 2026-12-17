@@ -25,7 +25,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.*
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
+// SYNAPTIC_MODEL_LIFECYCLE_STABLE_V1
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val TAG = "ChatViewModel"
 
@@ -48,8 +50,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _outputFlow = MutableStateFlow("")
     val outputFlow: StateFlow<String> = _outputFlow
 
+    private val _generationSpeed = MutableStateFlow<Double?>(null)
+    val generationSpeed: StateFlow<Double?> = _generationSpeed
+    private val generationStartedAtNanos = AtomicLong(0L)
+    private val lastSpeedUpdateNanos = AtomicLong(0L)
+    private val generatedTokenCount = AtomicLong(0L)
+
     private val _errorMessage = MutableLiveData<String?>()
     val errorMessage: LiveData<String?> = _errorMessage
+
+    private val _modelLoadError = MutableLiveData<String?>()
+    val modelLoadError: LiveData<String?> = _modelLoadError
 
     private val _pendingAction = MutableLiveData<PendingAction?>()
     val pendingAction: LiveData<PendingAction?> = _pendingAction
@@ -86,13 +97,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val toolCallJson: String,
         val toolName: String,
         val args: String,
-        val iteration: Int
+        val iteration: Int,
+        val requestId: Long,
+        val nativeGenerationId: Long
     )
     private var pendingAgenticContext: AgenticContext? = null
+    private val generationRequestId = AtomicLong(0L)
 
     companion object {
         private const val TAG = "ChatViewModel"
         private const val MAX_TOOL_ITERATIONS = 3
+        private const val STREAM_UI_UPDATE_INTERVAL_MS = 100L
+        private const val SPEED_UPDATE_INTERVAL_NANOS = 250_000_000L
     }
     private data class RoutedRequest(
         val toolName: String,
@@ -404,9 +420,6 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
     private var lastSanitizedLength = 0
     private var cachedSanitizedOutput = ""
     
-    // Timer untuk membebaskan RAM model jika tidak digunakan (1 menit)
-    private var lastActivityTime = System.currentTimeMillis()
-    private val INACTIVITY_TIMEOUT = 1 * 60 * 1000L
 
     init {
         val app = application as SynapticApp
@@ -420,16 +433,9 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         
         viewModelScope.launch {
             while (isActive) {
-                val interval = if (_uiState.value == UiState.GENERATING) 60L else 500L
+                val interval = if (_uiState.value == UiState.GENERATING) STREAM_UI_UPDATE_INTERVAL_MS else 500L
                 delay(interval)
                 
-                // Cek Inaktivitas: Jika idle terlalu lama, bebaskan RAM
-                if (_uiState.value == UiState.IDLE && llmManager.isLoaded()) {
-                    if (System.currentTimeMillis() - lastActivityTime > INACTIVITY_TIMEOUT) {
-                        Log.i(TAG, "Inactivity timeout: Freeing LLM RAM")
-                        llmManager.freeModel()
-                    }
-                }
 
                 // Update LLM Info real-time
                 if (_llmInfo.value != llmManager.loadedModelInfo) {
@@ -441,7 +447,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
                         // Optimasi: Hanya sanitize jika panjang buffer berubah signifikan
                         if (tokenBuffer.length != lastSanitizedLength) {
                             val rawContent = tokenBuffer.toString()
-                            cachedSanitizedOutput = sanitizeLlmOutput(rawContent)
+                            cachedSanitizedOutput = sanitizeAssistantOutput(rawContent)
                             lastSanitizedLength = tokenBuffer.length
                         }
                         
@@ -460,38 +466,67 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
 
     override fun onCleared() {
         super.onCleared()
-        // PENTING: Bebaskan model saat ViewModel dihancurkan
-        if (llmManager.isLoaded()) {
-            Log.i(TAG, "ViewModel cleared: Freeing LLM RAM")
-            llmManager.freeModel()
-        }
+        // Model dikelola oleh LlmManager singleton; perubahan ViewModel tidak melepas model.
+        Log.d(TAG, "[MODEL_LIFECYCLE] ViewModel cleared; keep process-wide model resident")
         backgroundExecutor.shutdown()
     }
+
 
     fun clearError() { _errorMessage.value = null }
 
     fun initModel() {
+        _modelLoadError.value = null
         _uiState.postValue(UiState.LOADING_MODEL)
         llmManager.loadModel(object : LlmManager.LoadCallback {
-            override fun onSuccess() { _uiState.postValue(UiState.IDLE) }
+            override fun onSuccess() {
+                _llmInfo.value = llmManager.loadedModelInfo
+                _modelLoadError.postValue(null)
+                _errorMessage.postValue(null)
+                _uiState.postValue(UiState.IDLE)
+            }
             override fun onError(msg: String) {
                 _uiState.postValue(UiState.IDLE)
                 Log.w(TAG, "Model load failed: $msg")
-                _errorMessage.postValue("Gagal memuat model: $msg")
+                val message = "Gagal memuat model: $msg"
+                _modelLoadError.postValue(message)
+                _errorMessage.postValue(message)
             }
         })
     }
 
+    fun offloadModel(onComplete: (() -> Unit)? = null) {
+        llmManager.freeModel(onComplete)
+        _llmInfo.value = null
+    }
+
+    private fun isCurrentGeneration(requestId: Long): Boolean = generationRequestId.get() == requestId
+
+    private fun startGenerationRequest(): Pair<Long, Long> {
+        val requestId = generationRequestId.incrementAndGet()
+        val nativeGenerationId = llmManager.beginGeneration()
+        val nowNanos = System.nanoTime()
+        generationStartedAtNanos.set(nowNanos)
+        lastSpeedUpdateNanos.set(nowNanos)
+        generatedTokenCount.set(0L)
+        _generationSpeed.value = null
+        return requestId to nativeGenerationId
+    }
+
     fun stopGeneration() {
+        generationRequestId.incrementAndGet()
+        pendingAgenticContext = null
+        _pendingAction.postValue(null)
         llmManager.stopGeneration()
         _uiState.postValue(UiState.IDLE)
     }
 
     fun regenerateLastMessage() {
-        if (_uiState.value == UiState.GENERATING) return
+        if (_uiState.value == UiState.GENERATING || _uiState.value == UiState.LOADING_MODEL) return
         val currentId = _sessionId.value ?: return
+        val (requestId, nativeGenerationId) = startGenerationRequest()
         
         backgroundExecutor.execute {
+            if (!isCurrentGeneration(requestId)) return@execute
             val history = db.chatDao().getMessagesSync(currentId)
             val lastUserIndex = history.findLastIndex { it.role == "user" }
             if (lastUserIndex != -1) {
@@ -500,7 +535,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
                 
                 synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
                 _uiState.postValue(UiState.GENERATING)
-                generateAiResponse(currentId, lastUserMsg.content)
+                generateAiResponse(currentId, lastUserMsg.content, requestId, nativeGenerationId)
             }
         }
     }
@@ -514,8 +549,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
 
     fun sendMessage(text: String) {
         if (text.isBlank()) return
-        if (_uiState.value == UiState.GENERATING) return
-        lastActivityTime = System.currentTimeMillis()
+        if (_uiState.value == UiState.GENERATING || _uiState.value == UiState.LOADING_MODEL) return
         
         // Point 9: Cek Shizuku jika user minta perintah admin
         if (text.contains("admin", ignoreCase = true) || text.contains("shizuku", ignoreCase = true)) {
@@ -555,30 +589,37 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         
 
         routeRequest(text)?.let { request ->
-            if (shouldBypassLlmForTool(request.toolName)) {
+            if (request.toolName.equals("device_info", ignoreCase = true) || (shouldBypassLlmForTool(request.toolName) && isVerySimpleRequest(text))) {
                 synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
                 executeToolDirect(request, currentId, text)
                 return
             }
         }
 
+        val (requestId, nativeGenerationId) = startGenerationRequest()
         synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
         _uiState.value = UiState.GENERATING
         
         backgroundExecutor.execute {
+            if (!isCurrentGeneration(requestId)) return@execute
             // Panggil loadModel() untuk memastikan model terbaru sesuai Settings aktif
             _uiState.postValue(UiState.LOADING_MODEL)
             llmManager.loadModel(object : LlmManager.LoadCallback {
                 override fun onSuccess() {
+                    if (!isCurrentGeneration(requestId)) return
+                    _modelLoadError.postValue(null)
                     _uiState.postValue(UiState.GENERATING)
                     val userMsg = ChatMessage(currentId, "user", text.trim())
                     db.chatDao().insert(userMsg)
                     refreshSessions()
-                    generateAiResponse(currentId, text)
+                    generateAiResponse(currentId, text, requestId, nativeGenerationId)
                 }
                 override fun onError(msg: String) {
+                    if (!isCurrentGeneration(requestId)) return
                     _uiState.postValue(UiState.ERROR)
-                    _errorMessage.postValue("Gagal memuat model: $msg")
+                    val message = "Gagal memuat model: $msg"
+                    _modelLoadError.postValue(message)
+                    _errorMessage.postValue(message)
                 }
             })
         }
@@ -586,25 +627,28 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
 
     fun editMessage(message: ChatMessage, newText: String) {
         if (newText.isBlank()) return
-        if (_uiState.value == UiState.GENERATING) return
+        if (_uiState.value == UiState.GENERATING || _uiState.value == UiState.LOADING_MODEL) return
         val currentId = _sessionId.value ?: return
+        val (requestId, nativeGenerationId) = startGenerationRequest()
         synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
         _uiState.postValue(UiState.GENERATING)
         backgroundExecutor.execute {
+            if (!isCurrentGeneration(requestId)) return@execute
             db.chatDao().deleteMessagesAfter(currentId, message.timestamp)
             val updatedMsg = ChatMessage(currentId, "user", newText.trim(), timestamp = message.timestamp)
             db.chatDao().insert(updatedMsg)
             refreshSessions()
-            generateAiResponse(currentId, newText)
+            generateAiResponse(currentId, newText, requestId, nativeGenerationId)
         }
     }
 
     // dropLast(1) mengecualikan pesan user yang baru saja diinsert
     // supaya tidak muncul dua kali di buildPrompt (sekali dari history, sekali dari userMessage)
-    private fun generateAiResponse(currentId: String, text: String) {
+    private fun generateAiResponse(currentId: String, text: String, requestId: Long, nativeGenerationId: Long) {
+        if (!isCurrentGeneration(requestId)) return
         val history = db.chatDao().getMessagesSync(currentId).dropLast(1).takeLast(12)
         val memories = loadMemoriesAsText()
-        generateWithHistory(currentId, text, history, memories, 0)
+        generateWithHistory(currentId, text, history, memories, 0, requestId, nativeGenerationId)
     }
 
     private fun generateWithHistory(
@@ -612,22 +656,54 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         userMessage: String,
         history: List<ChatMessage>,
         memories: String?,
-            iteration: Int
+        iteration: Int,
+        requestId: Long,
+        nativeGenerationId: Long
     ) {
-        llmManager.generate(userMessage, history, memories, object : LlmManager.GenerateCallback {
+        if (!isCurrentGeneration(requestId)) return
+        llmManager.generate(userMessage, history, memories, nativeGenerationId, object : LlmManager.GenerateCallback {
             override fun onResult(result: String) {}
 
             override fun onToken(token: String) {
+                if (!isCurrentGeneration(requestId)) return
                 synchronized(tokenBuffer) { tokenBuffer.append(token) }
+                val count = generatedTokenCount.incrementAndGet()
+                val nowNanos = System.nanoTime()
+                val elapsedSeconds = (nowNanos - generationStartedAtNanos.get()) / 1_000_000_000.0
+                val lastUpdate = lastSpeedUpdateNanos.get()
+                if (
+                    elapsedSeconds > 0.0 &&
+                    nowNanos - lastUpdate >= SPEED_UPDATE_INTERVAL_NANOS &&
+                    lastSpeedUpdateNanos.compareAndSet(lastUpdate, nowNanos)
+                ) {
+                    _generationSpeed.value = count / elapsedSeconds
+                }
+            }
+
+            override fun onFallbackToCpu() {
+                if (!isCurrentGeneration(requestId)) return
+                synchronized(tokenBuffer) {
+                    tokenBuffer.setLength(0)
+                    _outputFlow.value = ""
+                    lastSanitizedLength = 0
+                    cachedSanitizedOutput = ""
+                }
+                generatedTokenCount.set(0L)
+                val nowNanos = System.nanoTime()
+                generationStartedAtNanos.set(nowNanos)
+                lastSpeedUpdateNanos.set(nowNanos)
+                _generationSpeed.value = null
             }
 
             override fun onComplete(fullResponse: String) {
+                if (!isCurrentGeneration(requestId)) return
                 // Gunakan postValue agar aman dari thread background
-                _uiState.postValue(UiState.IDLE) 
-                processLlmResponse(fullResponse, currentId, userMessage, history, memories, iteration)
+                _uiState.postValue(UiState.IDLE)
+                processLlmResponse(fullResponse, currentId, userMessage, history, memories, iteration, requestId, nativeGenerationId)
             }
 
             override fun onError(msg: String?) {
+                if (!isCurrentGeneration(requestId)) return
                 _uiState.postValue(UiState.IDLE) // Pastikan progress bar mati jika error
                 _errorMessage.postValue(msg ?: "Gagal menghasilkan respon")
             }
@@ -757,32 +833,56 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         userMessage: String,
         history: List<ChatMessage>,
         memories: String?,
-        iteration: Int
+        iteration: Int,
+        requestId: Long,
+        nativeGenerationId: Long
     ) {
+        if (!isCurrentGeneration(requestId)) return
         val response = rawResponse.trim()
 
         val responseForParsing = response.replace(Regex("(?s)<think>.*?</think>"), "").trim()
         val toolCall = SystemPromptBuilder.parseToolCall(responseForParsing)
         // Also check for legacy JSON format
-        val jsonToolCall = if (toolCall == null) parseJsonToolCall(responseForParsing) else null
-        val finalToolCall = toolCall ?: jsonToolCall
+        val finalToolCall = toolCall ?: parseJsonToolCall(responseForParsing)
         if (finalToolCall != null && iteration < MAX_TOOL_ITERATIONS) {
             val toolName = finalToolCall.toolName
             val args = finalToolCall.argsJson
             Log.d(TAG, "Detected TOOL: call: name=$toolName args=$args")
 
+            val validationError = ToolRegistry.validate(toolName, args)
+            if (validationError != null) {
+                // Return malformed arguments through the same tool-result path,
+                // but never ask for confirmation or execute a privileged action.
+                _uiState.postValue(UiState.GENERATING)
+                backgroundExecutor.execute {
+                    executeToolAgentic(toolName, args, currentId, userMessage, history, memories, response, iteration, requestId, nativeGenerationId)
+                }
+                return
+            }
+
             if (com.synaptic.ai.tools.ToolRegistry.get(toolName)?.requiresConfirmation == true || (prefs.isConfirmBeforeExec && iteration == 0)) {
-                pendingAgenticContext = AgenticContext(
-                    currentId, userMessage, history, memories, response, toolName, args, iteration
-                )
+                pendingAgenticContext = AgenticContext(currentId, userMessage, history, memories, response, toolName, args, iteration, requestId, nativeGenerationId)
                 _uiState.postValue(UiState.AWAITING_CONFIRM)
                 _pendingAction.postValue(PendingAction(toolName, args, "<$toolName/>"))
                 return
             }
 
+            _uiState.postValue(UiState.GENERATING)
             backgroundExecutor.execute {
-                executeToolAgentic(toolName, args, currentId, userMessage, history, memories, response, iteration)
+                executeToolAgentic(toolName, args, currentId, userMessage, history, memories, response, iteration, requestId, nativeGenerationId)
             }
+            return
+        }
+
+        if (SystemPromptBuilder.containsToolCallMarkup(responseForParsing)) {
+            val message = if (iteration >= MAX_TOOL_ITERATIONS) {
+                "Batas pemanggilan tool tercapai. Tidak ada tindakan tambahan yang dijalankan. Silakan coba permintaan yang lebih sederhana."
+            } else {
+                "Model meminta tool dengan format yang belum valid. Tidak ada tindakan yang dijalankan. Coba ulangi permintaan."
+            }
+            Log.w(TAG, "Rejected malformed or unsupported tool call response")
+            saveAssistantMessage(message)
+            _uiState.postValue(UiState.IDLE)
             return
         }
 
@@ -804,9 +904,14 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         history: List<ChatMessage>,
         memories: String?,
         toolCallJson: String,
-        iteration: Int
+        iteration: Int,
+        requestId: Long,
+        nativeGenerationId: Long
     ) {
+        if (!isCurrentGeneration(requestId)) return
+        _uiState.postValue(UiState.GENERATING)
         val result = toolExecutor.execute(toolName, args)
+        if (!isCurrentGeneration(requestId)) return
         Log.d(TAG, "Tool exec start: tool=$toolName argsLen=${args.length}")
         
         // Optimasi ala Hermes: Potong output yang terlalu besar sebelum masuk ke memori LLM
@@ -816,14 +921,9 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         Log.d(TAG, "Tool exec done: tool=$toolName success=${result.isSuccess} outLen=${prunedOutput.length}")
         db.actionLogDao().insert(log)
 
-        if (shouldBypassLlmForTool(toolName)) {
-            saveAssistantMessage(formatDirectToolResponse(result))
-            _uiState.postValue(UiState.IDLE)
-            return
-        }
-
-        // Bersihkan toolCallJson dari tag think agar history LLM tetap bersih
-        val cleanToolCall = sanitizeLlmOutput(toolCallJson)
+        // Keep the completed action as plain context; replaying raw call markup
+        // can make models emit the same call again on the follow-up turn.
+        val cleanToolCall = "Tool yang dijalankan: $toolName\nArgumen: $args"
 
                 // bukan ditampilkan mentah ke chat.
         val status = if (result.isSuccess) "OK" else "GAGAL"
@@ -838,7 +938,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
 
         synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
         // userMessage="" karena sudah ada di extHistory, hindari duplikasi
-        generateWithHistory(currentId, "", extHistory, memories, iteration + 1)
+        generateWithHistory(currentId, "", extHistory, memories, iteration + 1, requestId, nativeGenerationId)
     }
 
     fun confirmAction() {
@@ -851,7 +951,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
                 executeToolAgentic(
                     ctx.toolName, ctx.args, ctx.sessionId,
                     ctx.userMessage, ctx.history, ctx.memories,
-                    ctx.toolCallJson, ctx.iteration
+                    ctx.toolCallJson, ctx.iteration, ctx.requestId, ctx.nativeGenerationId
                 )
             }
         } else {
@@ -863,6 +963,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
     }
 
     fun rejectAction() {
+        generationRequestId.incrementAndGet()
         pendingAgenticContext = null
         _pendingAction.value = null
         saveAssistantMessage("Oke, saya batalkan tindakan tersebut.")
@@ -884,7 +985,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
 
     private fun saveAssistantMessage(content: String) {
         val currentId = _sessionId.value ?: ""
-        val sanitized = sanitizeLlmOutput(content).ifBlank {
+        val sanitized = sanitizeAssistantOutput(content).ifBlank {
             "Tidak ada output yang bisa ditampilkan."
         }
         val msg = ChatMessage(currentId, "assistant", sanitized)
@@ -916,6 +1017,14 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
             .replace(Regex("<\\|im_start\\|>.*?\\n", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<\\|im_end\\|>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<\\|endoftext\\|>", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+
+    /** Remove internal tool-call syntax from user-visible output, including partial streams. */
+    private fun sanitizeAssistantOutput(text: String): String {
+        return sanitizeLlmOutput(text)
+            .replace(Regex("(?is)<tool_call>.*?(?:</tool_call>|$)"), "")
+            .replace(Regex("(?is)<\\|tool_call\\|>.*$"), "")
             .trim()
     }
 
