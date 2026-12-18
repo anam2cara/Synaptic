@@ -888,7 +888,18 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
                 return
             }
 
-            if (com.synaptic.ai.tools.ToolRegistry.get(toolName)?.requiresConfirmation == true || (prefs.isConfirmBeforeExec && iteration == 0)) {
+            val readOnlyTools = setOf(
+                "read_screen",
+                "device_info",
+                "process_monitor_snapshot",
+                "app_resource_snapshot",
+                "device_history"
+            )
+            val requiresExplicitConfirmation =
+                com.synaptic.ai.tools.ToolRegistry.get(toolName)?.requiresConfirmation == true ||
+                    (!readOnlyTools.contains(toolName) && prefs.isConfirmBeforeExec && iteration == 0)
+
+            if (requiresExplicitConfirmation) {
                 pendingAgenticContext = AgenticContext(currentId, userMessage, history, memories, response, toolName, args, iteration, requestId, nativeGenerationId)
                 _uiState.postValue(UiState.AWAITING_CONFIRM)
                 _pendingAction.postValue(PendingAction(toolName, args, "<$toolName/>"))
