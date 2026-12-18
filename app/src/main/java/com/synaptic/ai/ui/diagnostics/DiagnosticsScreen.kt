@@ -25,7 +25,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +45,7 @@ import java.util.Locale
 fun DiagnosticsScreen(viewModel: DiagnosticsViewModel = viewModel()) {
     val context = LocalContext.current
     val latest by viewModel.latest.collectAsState()
-    val history by viewModel.history.observeAsState(emptyList())
+    val history by viewModel.history.collectAsState(initial = emptyList())
     val isMonitoring by viewModel.isMonitoring.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val shizukuReady by viewModel.shizukuReady.collectAsState()
@@ -196,9 +195,9 @@ private fun TelemetryCards(record: DeviceTelemetryRecord) {
             record.batteryTemperatureCelsius?.let { String.format(Locale.US, "%.1f°C", it) } ?: "Tidak tersedia"
         )
         MetricRow(
-            "Suhu CPU/SoC",
+            "Suhu tertinggi CPU/SoC",
             record.cpuTemperatureCelsius?.let { String.format(Locale.US, "%.1f°C", it) } ?: "Tidak tersedia",
-            "Suhu GPU",
+            "Suhu tertinggi GPU",
             record.gpuTemperatureCelsius?.let { String.format(Locale.US, "%.1f°C", it) } ?: "Tidak tersedia"
         )
         MetricRow(
