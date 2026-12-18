@@ -29,51 +29,60 @@ object ToolRegistry {
     )
 
     val tools: List<ToolDefinition> = listOf(
-
         ToolDefinition(
             name = "read_screen",
-            description = "Baca isi dan tampilan layar Android menggunakan Accessibility Service.",
+            description = "Baca teks yang terlihat pada layar Android menggunakan Accessibility Service.",
             permission = Permission.NONE,
             directRoute = true
         ),
-
         ToolDefinition(
             name = "device_info",
-            description = "Baca status perangkat Android terkini: model, versi Android, arsitektur CPU, RAM, baterai, penyimpanan dan Wi-Fi melalui Android API.",
-            argumentExample = """{}""",
+            description = "Ambil informasi perangkat terkini: CPU, RAM, baterai, penyimpanan, jaringan, status thermal, dan suhu CPU/GPU yang dapat dibaca.",
             permission = Permission.NONE,
-            requiresConfirmation = false,
             directRoute = true
         ),
-
         ToolDefinition(
-            name = "save_memory",
-            description = "Simpan fakta jangka panjang yang layak diingat lintas sesi seperti preferensi, kebiasaan, atau konteks penting. Jangan simpan password, OTP, token, atau rahasia.",
-            argumentExample = """{"key":"...","value":"...","importance":0.5}""",
-            permission = Permission.NONE,
-            requiresConfirmation = false,
-            directRoute = false
+            name = "process_monitor_snapshot",
+            description = "Ambil snapshot seluruh proses Android melalui Shizuku dan tampilkan proses dengan penggunaan CPU/RSS tertinggi serta analisis resource perangkat.",
+            permission = Permission.SHIZUKU,
+            directRoute = true
         ),
-
         ToolDefinition(
             name = "app_resource_snapshot",
-            description = "Ambil snapshot CPU dan RAM aplikasi berdasarkan UID dan seluruh PID terkait, RAM perangkat, serta GPU global. Membutuhkan Shizuku.",
-            argumentExample = """{"packageName":"com.google.ai.edge.gallery"}""",
+            description = "Ambil snapshot CPU, PSS/RSS/Swap PSS aplikasi tertentu berdasarkan UID dan PID, lalu sertakan analisis deterministik. Membutuhkan Shizuku.",
+            argumentExample = """{"packageName":"com.android.chrome"}""",
             permission = Permission.SHIZUKU,
-            requiresConfirmation = false,
-            directRoute = true
+            directRoute = false
         ),
-
         ToolDefinition(
-            name = "shell",
-            description = "Jalankan perintah shell Android untuk berinteraksi dengan perangkat. Perintah memerlukan konfirmasi pengguna.",
-            argumentExample = """{"command":"..."}""",
+            name = "device_history",
+            description = "Baca histori kondisi perangkat yang tersimpan dan rangkum perubahan CPU, RAM, baterai, suhu, dan thermal pada rentang waktu tertentu.",
+            argumentExample = """{"hours":24}""",
+            permission = Permission.NONE,
+            directRoute = false
+        ),
+        ToolDefinition(
+            name = "logcat_snapshot",
+            description = "Baca snapshot Logcat terbatas untuk Synaptic, package tertentu, atau log sistem. Gunakan hanya untuk diagnosis error/crash dan minta persetujuan karena log dapat memuat data sensitif.",
+            argumentExample = """{"scope":"system","packageName":"","maxLines":500}""",
             permission = Permission.SHIZUKU,
             requiresConfirmation = true,
             directRoute = false
         ),
-
-
+        ToolDefinition(
+            name = "save_memory",
+            description = "Simpan fakta jangka panjang yang layak diingat lintas sesi. Jangan simpan password, OTP, token, atau rahasia.",
+            argumentExample = """{"key":"...","value":"...","importance":0.5}""",
+            permission = Permission.NONE
+        ),
+        ToolDefinition(
+            name = "force_stop_app",
+            description = "Hentikan satu aplikasi yang terpasang dengan paksa. Membutuhkan Shizuku dan persetujuan eksplisit pengguna.",
+            argumentExample = """{"packageName":"com.example.app"}""",
+            permission = Permission.SHIZUKU,
+            requiresConfirmation = true,
+            directRoute = false
+        )
     )
 
     private val byName = tools.associateBy { it.name }
@@ -114,8 +123,8 @@ object ToolRegistry {
         }.getOrNull() ?: return "Argument tool ${tool.name} harus berupa JSON object."
 
         val requiredStringArguments = when (tool.name) {
-            "shell" -> listOf("command")
-            "app_resource_snapshot" -> listOf("packageName")
+            "app_resource_snapshot", "force_stop_app" -> listOf("packageName")
+            "logcat_snapshot" -> listOf("scope")
             "save_memory" -> listOf("key", "value")
             else -> emptyList()
         }
