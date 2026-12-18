@@ -37,15 +37,19 @@ object LogcatCollector {
                     context.packageManager.getApplicationInfo(packageName, 0)
                 }.isSuccess
                 if (!installed) return failure("Package tidak ditemukan pada perangkat: $packageName")
-                val pidResult = ShellExecutor.runWithResult(
-                    command = "pidof $packageName",
+                val processList = ShellExecutor.runWithResult(
+                    command = "ps -A -o PID,NAME",
                     requireShizuku = true,
-                    timeoutMsOverride = 2_000L
+                    timeoutMsOverride = 2_500L
                 )
-                if (!pidResult.isSuccess) return failure("Tidak dapat mencari proses untuk $packageName.")
-                val pids = pidResult.output.trim().split(Regex("\\s+"))
-                    .filter { it.matches(Regex("[0-9]{1,10}")) }
-                if (pids.isEmpty()) return failure("Aplikasi $packageName sedang tidak berjalan.")
+                if (!processList.isSuccess) return failure("Tidak dapat membaca daftar proses untuk $packageName.")
+                val pids = processList.output.lineSequence().mapNotNull { line ->
+                    val fields = line.trim().split(Regex("\\s+"), limit = 2)
+                    val pid = fields.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+                    val processName = fields.getOrNull(1) ?: return@mapNotNull null
+                    if (processName == packageName || processName.startsWith(packageName + ":")) pid.toString() else null
+                }.distinct().toList()
+                if (pids.isEmpty()) return failure("Tidak ada proses berjalan untuk aplikasi $packageName.")
                 pids.joinToString(",")
             }
             else -> null
