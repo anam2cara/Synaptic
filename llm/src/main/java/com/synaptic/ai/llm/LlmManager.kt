@@ -284,11 +284,12 @@ class LlmManager private constructor() {
 
         val configuredContextSize = preferences.modelContextSize(modelFile.absolutePath)
         val configuredGpuLayers = preferences.modelGpuLayers(modelFile.absolutePath)
-        val resolvedGpuLayers = when {
-            !useGpu || config.nLayer <= 0 -> 0
-            configuredGpuLayers >= 0 -> configuredGpuLayers.coerceIn(0, config.nLayer)
-            else -> minOf(config.nGpuLayers, config.nLayer)
-        }
+        val resolvedGpuLayers = GpuLayerPolicy.resolve(
+            useVulkan = useGpu,
+            configuredLayers = configuredGpuLayers,
+            recommendedLayers = config.nGpuLayers,
+            modelLayerCount = config.nLayer
+        )
         val effectiveConfig = config.copy(
             nCtx = minOf(configuredContextSize.takeIf { it > 0 } ?: config.nCtx, config.nCtxTrain.takeIf { it > 0 } ?: Int.MAX_VALUE).coerceAtLeast(128),
             nGpuLayers = resolvedGpuLayers
