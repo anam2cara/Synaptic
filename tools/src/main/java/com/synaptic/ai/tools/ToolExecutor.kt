@@ -30,7 +30,11 @@ class ToolExecutor(context: Context) {
         val exitCode: Int
     }
 
-    fun execute(toolName: String, args: String): ToolResult {
+    fun execute(
+        toolName: String,
+        args: String,
+        approvedByUser: Boolean = false
+    ): ToolResult {
         val normalizedName = toolName.trim().lowercase()
         val definition = ToolRegistry.get(normalizedName)
 
@@ -51,6 +55,15 @@ class ToolExecutor(context: Context) {
         val validationError = ToolRegistry.validate(normalizedName, args)
         if (validationError != null) {
             return makeResult(false, validationError, "", -1)
+        }
+
+        if (definition.requiresConfirmation && !approvedByUser) {
+            return makeResult(
+                false,
+                "Persetujuan pengguna wajib diberikan sebelum menjalankan tool: $normalizedName",
+                "",
+                -1
+            )
         }
 
         if (definition.permission == ToolRegistry.Permission.SHIZUKU) {
