@@ -212,11 +212,6 @@ class LlmManager private constructor() {
         val targetPath = profile.path
         val useGpu = AppPreferences(ctx).modelUsesVulkan(targetPath)
 
-        if (isLoaded() && loadedModelInfo?.path == targetPath && loadedModelInfo?.useGpu == useGpu) {
-            cb.onSuccess()
-            return
-        }
-
         synchronized(this) {
             pendingLoadCallbacks.add(cb)
             if (isLoading) return
@@ -271,11 +266,6 @@ class LlmManager private constructor() {
             return LoadResult(false, "GGUF_INVALID: File model tidak reguler, tidak dapat dibaca, ekstensi bukan .gguf, atau header terlalu kecil.")
         }
 
-        if (isLoaded() && loadedModelInfo?.path == modelFile.absolutePath && loadedModelInfo?.useGpu == useGpu) {
-            return LoadResult(true)
-        }
-        freeModelInternal()
-
         val preferences = AppPreferences(ctx)
         val config = AutoModelManager.analyze(ctx, jni, modelFile.absolutePath, useGpu)
         if (!config.canRun) {
@@ -299,6 +289,19 @@ class LlmManager private constructor() {
 
         val runtimeGpuLayers = effectiveConfig.nGpuLayers
         val runtimeContext = effectiveConfig.nCtx
+
+        val currentInfo = loadedModelInfo
+        if (
+            currentInfo != null &&
+            currentInfo.path == modelFile.absolutePath &&
+            currentInfo.useGpu == (runtimeGpuLayers > 0) &&
+            currentInfo.gpuLayers == runtimeGpuLayers &&
+            currentInfo.contextSize == runtimeContext &&
+            jni.isLoaded()
+        ) {
+            return LoadResult(true)
+        }
+        freeModelInternal()
         val requestedBackend = if (runtimeGpuLayers > 0) "VULKAN" else "CPU"
         val gpuLoadReturned = jni.loadModel(modelFile.absolutePath, runtimeGpuLayers, runtimeContext)
         val gpuNativeLoaded = runCatching { jni.isLoaded() }.getOrDefault(false)
