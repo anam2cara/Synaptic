@@ -130,6 +130,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 private fun routeRequest(userMessage: String): RoutedRequest? {
         val text = userMessage.lowercase(Locale("id")).trim()
+
+        if (containsAny(
+                text,
+                "cek proses", "lihat proses", "daftar proses", "proses berjalan",
+                "proses android", "monitor proses", "process monitor", "process list",
+                "running processes", "top process", "proses mana", "proses paling"
+            )
+        ) {
+            return RoutedRequest("process_monitor_snapshot", "{}")
+        }
+
+        if (containsAny(
+                text, "logcat", "log sistem", "log aplikasi", "log error", "log crash"
+            )
+        ) {
+            val scope = if (containsAny(text, "log synaptic", "log aplikasi synaptic")) "synaptic" else "system"
+            return RoutedRequest(
+                "logcat_snapshot",
+                JSONObject().put("scope", scope).put("maxLines", 500).toString()
+            )
+        }
+
+        if (containsAny(text, "riwayat perangkat", "histori perangkat", "riwayat kondisi",
+                "histori kondisi", "tren ram", "tren cpu", "tren baterai", "tren suhu",
+                "perubahan suhu", "riwayat suhu", "riwayat ram", "riwayat baterai")) {
+            val hours = Regex("\\b(\\d{1,3})\\s*(?:jam|hours|hour)\\b")
+                .find(text)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 168) ?: 24
+            return RoutedRequest("device_history", JSONObject().put("hours", hours).toString())
+        }
         if (
             text.contains("app_resource_snapshot") ||
             text.contains("snapshot sumber daya aplikasi")
@@ -251,16 +280,15 @@ private fun routeRequest(userMessage: String): RoutedRequest? {
         if (!isForceStopRequest(text)) return null
 
         val targetPackage = resolveAppPackage(userMessage) ?: return null
-        val command = "am force-stop $targetPackage"
         val args = JSONObject()
-            .put("command", command)
+            .put("packageName", targetPackage)
             .toString()
 
         return SystemAction(
-            toolName = "shell",
+            toolName = "force_stop_app",
             args = args,
-            displayCommand = command,
-            description = "Saya akan menghentikan aplikasi $targetPackage. Konfirmasi dulu sebelum perintah dijalankan."
+            displayCommand = "Paksa berhenti $targetPackage",
+            description = "Saya akan menghentikan aplikasi $targetPackage. Synaptic akan meminta persetujuan sebelum menjalankan tindakan ini."
         )
     }
 
