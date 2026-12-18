@@ -37,9 +37,8 @@ import com.synaptic.ai.SynapticApp
 import com.synaptic.ai.tools.ShizukuHelper
 import com.synaptic.ai.ui.SynapticColors
 import com.synaptic.ai.ui.SynapticTheme
-import com.synaptic.ai.ui.logcat.LogcatActivity
-import com.synaptic.ai.ui.shell.ShellScreen
 import com.synaptic.ai.ui.settings.SettingsScreen
+import com.synaptic.ai.ui.diagnostics.DiagnosticsScreen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
@@ -51,7 +50,7 @@ class ChatActivity : ComponentActivity() {
         val demoMode = intent.getBooleanExtra(EXTRA_DEMO_MODE, false)
         setContent {
             SynapticTheme {
-                com.synaptic.ai.ui.mockup.SynapticMockupScreen(viewModel = viewModel(), demoMode = demoMode)
+                MainNavigation(viewModel = viewModel(), demoMode = demoMode)
             }
         }
     }
@@ -63,7 +62,7 @@ sealed class Screen(val label: String, val icon: ImageVector) {
     object Home : Screen("Home", Icons.Default.Home)
     object Chat : Screen("Chat", Icons.Default.ChatBubble)
     object Models : Screen("Models", Icons.Default.Memory)
-    object Shell : Screen("Tools", Icons.Default.Build)
+    object Diagnostics : Screen("Diagnostik", Icons.Default.Build)
     object Settings : Screen("Settings", Icons.Default.Settings)
 }
 
@@ -341,7 +340,7 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
                             modifier = Modifier.navigationBarsPadding().height(64.dp),
                             windowInsets = WindowInsets(0, 0, 0, 0)
                         ) {
-                            listOf(Screen.Home, Screen.Chat, Screen.Models, Screen.Shell, Screen.Settings).forEach { screen ->
+                            listOf(Screen.Home, Screen.Chat, Screen.Models, Screen.Diagnostics, Screen.Settings).forEach { screen ->
                                 val selected = currentScreen == screen
                                 NavigationBarItem(
                                     selected = selected,
