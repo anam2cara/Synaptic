@@ -216,7 +216,6 @@ class LlmManager private constructor() {
             pendingLoadCallbacks.add(cb)
             if (isLoading) return
             isLoading = true
-            loadedModelInfo = null
         }
 
         executor.execute {
