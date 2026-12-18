@@ -29,6 +29,8 @@ class LlmManager private constructor() {
         val path: String,
         val role: String = "primary",
         val usedCpuFallback: Boolean = false,
+        val gpuLayers: Int = 0,
+        val contextSize: Int = 0
     )
     @Volatile
     var loadedModelInfo: ModelInfo? = null
@@ -80,6 +82,12 @@ class LlmManager private constructor() {
 
     // Status ini berasal dari callback load/unload; jangan menunggu mutex JNI dari UI.
     fun isLoaded(): Boolean = loadedModelInfo != null
+
+    /** Read model metadata without loading its weights. Call from an IO thread. */
+    fun getModelLayerCount(modelPath: String): Int? =
+        runCatching { jni.getModelMetadata(modelPath)?.nLayer }
+            .getOrNull()
+            ?.takeIf { it > 0 }
 
     fun clearCache() {
         executor.execute {
@@ -275,9 +283,15 @@ class LlmManager private constructor() {
         }
 
         val configuredContextSize = preferences.modelContextSize(modelFile.absolutePath)
+        val configuredGpuLayers = preferences.modelGpuLayers(modelFile.absolutePath)
+        val resolvedGpuLayers = when {
+            !useGpu || config.nLayer <= 0 -> 0
+            configuredGpuLayers >= 0 -> configuredGpuLayers.coerceIn(0, config.nLayer)
+            else -> minOf(config.nGpuLayers, config.nLayer)
+        }
         val effectiveConfig = config.copy(
             nCtx = minOf(configuredContextSize.takeIf { it > 0 } ?: config.nCtx, config.nCtxTrain.takeIf { it > 0 } ?: Int.MAX_VALUE).coerceAtLeast(128),
-            nGpuLayers = if (useGpu && config.nLayer > 0) minOf(config.nGpuLayers, config.nLayer) else 0
+            nGpuLayers = resolvedGpuLayers
         )
 
         Log.w("LlmManager", "[VULKAN_DIAG] load_plan model=${profile.label} ctx=${effectiveConfig.nCtx} requested_gpu_layers=${effectiveConfig.nGpuLayers}")
@@ -310,7 +324,9 @@ class LlmManager private constructor() {
                 useGpu = loadedWithGpu,
                 path = modelFile.absolutePath,
                 role = profile.role,
-                usedCpuFallback = usedCpuFallback
+                usedCpuFallback = usedCpuFallback,
+                gpuLayers = if (loadedWithGpu) runtimeGpuLayers else 0,
+                contextSize = runtimeContext
             )
             Log.w("LlmManager", "[VULKAN_DIAG] final_backend=${if (loadedWithGpu) "VULKAN_CONFIRMED" else "CPU"} cpuFallback=$usedCpuFallback")
             LoadResult(true)
