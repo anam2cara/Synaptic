@@ -385,7 +385,7 @@ fun MainNavigation(viewModel: ChatViewModel = viewModel(), demoMode: Boolean = f
                         onImportModel = { modelPicker.launch(arrayOf("*/*")) },
                         importRefreshKey = importedModelsRevision
                     )
-                    Screen.Shell -> ShellScreen()
+                    Screen.Diagnostics -> DiagnosticsScreen()
                     Screen.Settings -> SettingsScreen()
                 }
             }
