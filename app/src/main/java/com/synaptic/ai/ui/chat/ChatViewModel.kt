@@ -617,7 +617,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         
 
         routeRequest(text)?.let { request ->
-            if (request.toolName.equals("device_info", ignoreCase = true) || (shouldBypassLlmForTool(request.toolName) && isVerySimpleRequest(text))) {
+            if (shouldBypassLlmForTool(request.toolName) && isVerySimpleRequest(text)) {
                 synchronized(tokenBuffer) { tokenBuffer.setLength(0); _outputFlow.value = "" }
                 executeToolDirect(request, currentId, text)
                 return
