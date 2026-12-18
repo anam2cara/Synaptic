@@ -39,11 +39,11 @@ data class DeviceTelemetrySnapshot(
     val cpuTemperatures: List<ThermalSensorReading>,
     val gpuTemperatures: List<ThermalSensorReading>
 ) {
-    private fun average(values: List<ThermalSensorReading>): Double? =
-        values.takeIf { it.isNotEmpty() }?.map { it.temperatureCelsius }?.average()
+    private fun hottest(values: List<ThermalSensorReading>): Double? =
+        values.maxOfOrNull { it.temperatureCelsius }
 
-    val cpuTemperatureCelsius: Double? get() = average(cpuTemperatures)
-    val gpuTemperatureCelsius: Double? get() = average(gpuTemperatures)
+    val cpuTemperatureCelsius: Double? get() = hottest(cpuTemperatures)
+    val gpuTemperatureCelsius: Double? get() = hottest(gpuTemperatures)
 
     fun toRecord(): DeviceTelemetryRecord = DeviceTelemetryRecord(
         timestampEpochMs = timestampEpochMs,
@@ -79,9 +79,9 @@ data class DeviceTelemetrySnapshot(
         appendLine("Penyimpanan tersedia: " + formatBytes(storageAvailableBytes) + " dari " + formatBytes(storageTotalBytes))
         appendLine("Jaringan: " + networkType)
         appendLine("Status thermal Android: " + thermalStatusLabel)
-        appendLine("Suhu CPU/SoC: " + (cpuTemperatureCelsius?.let { format(it, "°C") } ?: "tidak tersedia"))
+        appendLine("Suhu tertinggi CPU/SoC: " + (cpuTemperatureCelsius?.let { format(it, "°C") } ?: "tidak tersedia"))
         appendLine("Sumber suhu CPU: " + cpuTemperatures.joinToString { it.type + " " + format(it.temperatureCelsius, "°C") }.ifBlank { "tidak tersedia" })
-        appendLine("Suhu GPU: " + (gpuTemperatureCelsius?.let { format(it, "°C") } ?: "tidak tersedia"))
+        appendLine("Suhu tertinggi GPU: " + (gpuTemperatureCelsius?.let { format(it, "°C") } ?: "tidak tersedia"))
         append("Sumber suhu GPU: " + gpuTemperatures.joinToString { it.type + " " + format(it.temperatureCelsius, "°C") }.ifBlank { "tidak tersedia" })
     }
 
