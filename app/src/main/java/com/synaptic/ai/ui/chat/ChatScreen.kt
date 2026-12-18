@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -752,7 +751,6 @@ private fun PreviewBottomNav() {
         ) {
             listOf(
                 Screen.Chat,
-                Screen.Shell,
                 Screen.Settings
             ).forEach { screen ->
                 val selected = screen == Screen.Chat
