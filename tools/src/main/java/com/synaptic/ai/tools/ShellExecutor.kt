@@ -24,32 +24,26 @@ object ShellExecutor {
         if (!requireShizuku) {
             return Result("Eksekusi shell tanpa Shizuku ditolak.", false, -1)
         }
-
-        if (requireShizuku) {
-            if (!ShizukuHelper.isShizukuAvailable()) {
-                return Result("Layanan Shizuku tidak aktif.", false, -1)
-            }
-
-            if (!ShizukuHelper.hasPermission()) {
-                return Result("Izin Shizuku belum diberikan.", false, -1)
-            }
-
-            return try {
-                Log.d(TAG, "Menjalankan melalui Shizuku (wajib): $command")
-                @Suppress("DEPRECATION")
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-                readProcessOutput(process, timeoutMs)
-            } catch (e: Exception) {
-                Log.e(TAG, "Eksekusi Shizuku wajib gagal tanpa fallback: ${e.message}", e)
-                Result(
-                    e.message ?: "Gagal menjalankan perintah melalui Shizuku.",
-                    false,
-                    -1
-                )
-            }
+        if (!ShizukuHelper.isShizukuAvailable()) {
+            return Result("Layanan Shizuku tidak aktif.", false, -1)
+        }
+        if (!ShizukuHelper.hasPermission()) {
+            return Result("Izin Shizuku belum diberikan.", false, -1)
         }
 
-        return Result("Eksekusi shell tanpa Shizuku ditolak.", false, -1)
+        return try {
+            Log.d(TAG, "Menjalankan perintah terbatas melalui Shizuku: $command")
+            @Suppress("DEPRECATION")
+            val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
+            readProcessOutput(process, timeoutMs)
+        } catch (error: Exception) {
+            Log.e(TAG, "Eksekusi melalui Shizuku gagal: ${error.message}", error)
+            Result(
+                error.message ?: "Gagal menjalankan perintah melalui Shizuku.",
+                false,
+                -1
+            )
+        }
     }
 
     private fun resolveTimeout(command: String): Long {
