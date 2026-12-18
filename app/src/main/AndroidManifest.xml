@@ -19,6 +19,9 @@
         android:theme="@style/Theme.Synaptic">
         
         <activity
+            android:name=".ui.logcat.LogcatActivity"
+            android:exported="false" />
+        <activity
             android:name=".ui.chat.ChatActivity"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
