@@ -4,8 +4,8 @@
 
 Synaptic is a multi-module Android application:
 
-- \`:app\` — Android entry point and UI. Compose screens are under \`app/src/main/java/com/synaptic/ai/ui/\`, including chat, settings, shell and logcat.
-- \`:core\` — Shared preferences, Room persistence, data models, device information and tool registry.
+- \`:app\` — Android entry point and UI. Compose screens are under \`app/src/main/java/com/synaptic/ai/ui/\`, including chat, settings, diagnostics and logcat.
+- \`:core\` — Shared preferences, Room persistence, data models, device telemetry history, device information and tool registry.
 - \`:llm\` — GGUF model management, prompt construction, JNI bridge and native inference runtime.
 - \`:tools\` — Agent tool execution, app-resource inspection, process monitoring and Shizuku integration.
 
