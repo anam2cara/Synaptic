@@ -50,9 +50,14 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Run unit tests
+      - name: Run unit tests for all modules
         run: |
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          ./gradlew \
+            :app:testDebugUnitTest \
+            :core:testDebugUnitTest \
+            :llm:testDebugUnitTest \
+            :tools:testDebugUnitTest \
+            --no-daemon --stacktrace
 
       - name: Publish APK as GitHub Release asset
         if: github.ref == 'refs/heads/main'
