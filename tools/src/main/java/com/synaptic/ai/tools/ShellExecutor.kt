@@ -2,8 +2,6 @@ package com.synaptic.ai.tools
 
 import android.util.Log
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 object ShellExecutor {
 
@@ -50,7 +48,10 @@ object ShellExecutor {
                 )
             }
         }
-        
+
+        return Result("Eksekusi shell tanpa Shizuku ditolak.", false, -1)
+    }
+
     private fun resolveTimeout(command: String): Long {
         val lower = command.lowercase()
         return when {
