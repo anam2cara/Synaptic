@@ -77,13 +77,13 @@ class LogcatViewModel(application: Application) : AndroidViewModel(application) 
 
     private var autoRefreshJob: Job? = null
 
-    fun setScope(value: String) {
+    fun updateScope(value: String) {
         if (value !in setOf("synaptic", "package", "system")) return
         scope = value
         if (autoRefresh) loadLogs()
     }
 
-    fun setPackageName(value: String) {
+    fun updatePackageName(value: String) {
         packageName = value
     }
 
@@ -228,9 +228,9 @@ fun LogcatScreen(
                         }
                     )
                     DropdownMenu(expanded = scopeMenuExpanded, onDismissRequest = { scopeMenuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("Synaptic saja") }, onClick = { viewModel.setScope("synaptic"); scopeMenuExpanded = false })
-                        DropdownMenuItem(text = { Text("Aplikasi tertentu") }, onClick = { viewModel.setScope("package"); scopeMenuExpanded = false })
-                        DropdownMenuItem(text = { Text("Sistem Android") }, onClick = { viewModel.setScope("system"); scopeMenuExpanded = false })
+                        DropdownMenuItem(text = { Text("Synaptic saja") }, onClick = { viewModel.updateScope("synaptic"); scopeMenuExpanded = false })
+                        DropdownMenuItem(text = { Text("Aplikasi tertentu") }, onClick = { viewModel.updateScope("package"); scopeMenuExpanded = false })
+                        DropdownMenuItem(text = { Text("Sistem Android") }, onClick = { viewModel.updateScope("system"); scopeMenuExpanded = false })
                     }
                 }
                 FilterChip(
@@ -243,7 +243,7 @@ fun LogcatScreen(
             if (viewModel.scope == "package") {
                 OutlinedTextField(
                     value = viewModel.packageName,
-                    onValueChange = { viewModel.setPackageName(it) },
+                    onValueChange = { viewModel.updatePackageName(it) },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                     placeholder = { Text("Contoh: com.android.chrome") },
                     singleLine = true
