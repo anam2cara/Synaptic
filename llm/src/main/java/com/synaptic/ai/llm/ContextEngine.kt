@@ -10,8 +10,8 @@ import com.synaptic.ai.data.model.Memory
 object ContextEngine {
 
     private const val MAX_TOOL_OUTPUT_CHARS = 800
-    private const val MAX_DIAGNOSTIC_OUTPUT_CHARS = 2400
-    private const val MAX_LOGCAT_OUTPUT_CHARS = 1600
+    private const val MAX_DIAGNOSTIC_OUTPUT_CHARS = 1500
+    private const val MAX_LOGCAT_OUTPUT_CHARS = 1200
     private const val MAX_HISTORY_RELEVANT_TURNS = 4
     private const val SUMMARY_SNIPPET_MAX_CHARS = 60
 
@@ -64,7 +64,7 @@ object ContextEngine {
             }
             else -> {
                 val maxChars = when (toolName) {
-                    "process_monitor_snapshot", "app_resource_snapshot", "device_history" ->
+                    "device_info", "process_monitor_snapshot", "app_resource_snapshot", "device_history" ->
                         MAX_DIAGNOSTIC_OUTPUT_CHARS
                     "logcat_snapshot" -> MAX_LOGCAT_OUTPUT_CHARS
                     else -> MAX_TOOL_OUTPUT_CHARS
