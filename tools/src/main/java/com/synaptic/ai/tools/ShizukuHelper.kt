@@ -80,19 +80,5 @@ object ShizukuHelper {
         )
     }
 
-    /**
-     * Menjalankan perintah ADB melalui Shizuku.
-     * Menggunakan ShellExecutor untuk menangani proses JNI/Shizuku.
-     */
-    fun runAdbCommand(command: String): String {
-        return if (isShizukuAvailable()) {
-            if (hasPermission()) {
-                ShellExecutor.run(command)
-            } else {
-                "Error: Izin Shizuku belum diberikan."
-            }
-        } else {
-            "Error: Layanan Shizuku tidak terhubung/aktif."
-        }
-    }
+
 }
