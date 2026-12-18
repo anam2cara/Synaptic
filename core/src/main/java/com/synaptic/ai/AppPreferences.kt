@@ -62,6 +62,16 @@ class AppPreferences(context: Context) {
         prefs?.edit()?.putBoolean(modelSettingKey(modelPath, "vulkan"), value)?.apply()
     }
 
+    /** -1 means automatic layer selection; 0 means CPU-only; positive values are manual Vulkan layers. */
+    fun modelGpuLayers(modelPath: String): Int =
+        prefs?.getInt(modelSettingKey(modelPath, "gpu_layers"), -1) ?: -1
+
+    fun setModelGpuLayers(modelPath: String, value: Int) {
+        prefs?.edit()
+            ?.putInt(modelSettingKey(modelPath, "gpu_layers"), value.coerceIn(-1, 256))
+            ?.apply()
+    }
+
     private fun modelSettingKey(modelPath: String, setting: String): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(modelPath.toByteArray(Charsets.UTF_8))
         val pathKey = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
