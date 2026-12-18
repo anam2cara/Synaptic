@@ -2,8 +2,6 @@ package com.synaptic.ai.ui.diagnostics
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.synaptic.ai.data.model.DeviceTelemetryRecord
 import com.synaptic.ai.data.repo.SynapticDatabase
@@ -35,8 +33,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
     private val _latest = MutableStateFlow<DeviceTelemetryRecord?>(null)
     val latest: StateFlow<DeviceTelemetryRecord?> = _latest
 
-    val history: LiveData<List<DeviceTelemetryRecord>> =
-        database.deviceTelemetryDao().observeRecent(30).asLiveData()
+    val history = database.deviceTelemetryDao().observeRecent(30)
 
     private val _isMonitoring = MutableStateFlow(false)
     val isMonitoring: StateFlow<Boolean> = _isMonitoring
