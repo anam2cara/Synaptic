@@ -945,11 +945,12 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
         toolCallJson: String,
         iteration: Int,
         requestId: Long,
-        nativeGenerationId: Long
+        nativeGenerationId: Long,
+        approvedByUser: Boolean = false
     ) {
         if (!isCurrentGeneration(requestId)) return
         _uiState.postValue(UiState.GENERATING)
-        val result = toolExecutor.execute(toolName, args)
+        val result = toolExecutor.execute(toolName, args, approvedByUser = approvedByUser)
         if (!isCurrentGeneration(requestId)) return
         Log.d(TAG, "Tool exec start: tool=$toolName argsLen=${args.length}")
         
@@ -990,7 +991,8 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
                 executeToolAgentic(
                     ctx.toolName, ctx.args, ctx.sessionId,
                     ctx.userMessage, ctx.history, ctx.memories,
-                    ctx.toolCallJson, ctx.iteration, ctx.requestId, ctx.nativeGenerationId
+                    ctx.toolCallJson, ctx.iteration, ctx.requestId, ctx.nativeGenerationId,
+                    approvedByUser = true
                 )
             }
         } else {
@@ -1013,7 +1015,7 @@ val log = ActionLog("${request.toolName}: ${request.argsJson}", result.output, r
     private fun executeTool(toolName: String, args: String) {
         val currentId = _sessionId.value ?: ""
         backgroundExecutor.execute {
-            val result = toolExecutor.execute(toolName, args)
+            val result = toolExecutor.execute(toolName, args, approvedByUser = true)
             val log = ActionLog("$toolName: $args", result.output, result.isSuccess, currentId)
             db.actionLogDao().insert(log)
             val responseText = if (result.isSuccess) "✅ " + result.output else "❌ Gagal: " + result.output
