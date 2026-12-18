@@ -49,7 +49,7 @@ object SystemPromptBuilder {
             {"type":"function","function":{"name":"logcat_snapshot","description":"Membaca snapshot log terbatas melalui Shizuku untuk diagnosis crash/error. Scope: synaptic, package, atau system. Pilih system hanya jika memang dibutuhkan dan jelaskan cakupannya.","parameters":{"type":"object","properties":{"scope":{"type":"string","enum":["synaptic","package","system"]},"packageName":{"type":"string"},"maxLines":{"type":"integer"}},"required":["scope"]}}}
             {"type":"function","function":{"name":"save_memory","description":"Menyimpan fakta atau preferensi pengguna yang layak diingat lintas sesi. Jangan menyimpan password, OTP, token, private key, atau rahasia.","parameters":{"type":"object","properties":{"key":{"type":"string"},"value":{"type":"string"},"importance":{"type":"number"}},"required":["key","value"]}}}
             {"type":"function","function":{"name":"force_stop_app","description":"Menghentikan aplikasi yang terpasang dengan paksa. Hanya lakukan setelah pengguna menyetujui konfirmasi aplikasi.","parameters":{"type":"object","properties":{"packageName":{"type":"string"}},"required":["packageName"]}}}
-            </tools>    </tools>
+            </tools>
 
             Bila perlu memanggil tool, gunakan format persis:
             <tool_call>
