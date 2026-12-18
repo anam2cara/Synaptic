@@ -26,7 +26,7 @@ class ProcessMonitorAnalyzerTest {
         assertEquals(202, result.getJSONArray("topCpuProcesses").getJSONObject(0).getInt("pid"))
         assertEquals(91.0, result.getDouble("deviceGpuBusyPercent"), 0.001)
         assertTrue(result.getJSONArray("recommendations").length() >= 2)
-        assertTrue(result.getJSONArray("limitations").toString().contains("bukan metrik per proses"))
+        assertTrue(result.getJSONArray("limitations").toString().contains("bukan atribusi per proses"))
     }
 
     @Test
