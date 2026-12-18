@@ -16,16 +16,16 @@ object ShellExecutor {
         val isTimeout: Boolean = false
     )
 
-    fun run(command: String): String {
-        return runWithResult(command).output
-    }
-
     fun runWithResult(
         command: String,
-        requireShizuku: Boolean = false,
+        requireShizuku: Boolean = true,
         timeoutMsOverride: Long? = null
     ): Result {
         val timeoutMs = timeoutMsOverride ?: resolveTimeout(command)
+
+        if (!requireShizuku) {
+            return Result("Eksekusi shell tanpa Shizuku ditolak.", false, -1)
+        }
 
         if (requireShizuku) {
             if (!ShizukuHelper.isShizukuAvailable()) {
@@ -51,31 +51,6 @@ object ShellExecutor {
             }
         }
         
-        // Coba jalankan via Shizuku jika tersedia dan diizinkan
-        if (ShizukuHelper.isShizukuAvailable() && ShizukuHelper.hasPermission()) {
-            return try {
-                Log.d(TAG, "Menjalankan via Shizuku: $command")
-                @Suppress("DEPRECATION")
-                val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
-                readProcessOutput(process, timeoutMs)
-            } catch (e: Exception) {
-                Log.e(TAG, "Gagal via Shizuku, fallback ke Runtime.exec: ${e.message}")
-                runNormal(command)
-            }
-        }
-        return runNormal(command)
-    }
-
-    private fun runNormal(command: String): Result {
-        return try {
-            Log.d(TAG, "Menjalankan via Runtime.exec: $command")
-            val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
-            readProcessOutput(process, resolveTimeout(command))
-        } catch (e: Exception) {
-            Result(e.message ?: "error", false, -1)
-        }
-    }
-
     private fun resolveTimeout(command: String): Long {
         val lower = command.lowercase()
         return when {
