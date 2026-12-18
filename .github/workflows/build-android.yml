@@ -59,6 +59,14 @@ jobs:
             :tools:testDebugUnitTest \
             --no-daemon --stacktrace
 
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: synaptic-debug-apk-${{ github.sha }}
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Publish APK as GitHub Release asset
         if: github.ref == 'refs/heads/main'
         env:
