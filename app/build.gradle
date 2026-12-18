@@ -58,7 +58,7 @@ android {
             jniLibs.srcDirs = []
             java {
                 // Keep local, untracked mockup screens out of the production app build.
-                exclude 'com/synaptic/ai/ui/mockup/**'
+                exclude '**/ui/mockup/**'
             }
         }
     }
