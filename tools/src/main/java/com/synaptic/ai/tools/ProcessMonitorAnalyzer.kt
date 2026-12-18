@@ -28,7 +28,7 @@ object ProcessMonitorAnalyzer {
             val topCpu = processRows
                 .filter { !it.isNull("cpuOneCorePercent") }
                 .sortedByDescending { it.optDouble("cpuOneCorePercent") }
-                .take(10)
+                .take(3)
             val topMemory = processRows
                 .filter { !it.isNull("rssMiB") }
                 .sortedByDescending { it.optDouble("rssMiB") }
@@ -60,13 +60,13 @@ object ProcessMonitorAnalyzer {
                 .put("analysisVersion", "1.0")
                 .put("processCount", processRows.size)
                 .put("cpuSampledCount", root.optJSONObject("processSummary")?.optInt("cpuAvailable", 0) ?: 0)
-                .put("topCpuProcesses", JSONArray(topCpu))
-                .put("topMemoryProcesses", JSONArray(topMemory))
                 .put("deviceRamUsedPercent", ramUsed ?: JSONObject.NULL)
                 .put("deviceGpuBusyPercent", gpuBusy ?: JSONObject.NULL)
                 .put("highestCpuOneCorePercent", maxCpu ?: JSONObject.NULL)
                 .put("highestProcessRssMiB", maxRss ?: JSONObject.NULL)
                 .put("recommendations", recommendations)
+                .put("topCpuProcesses", JSONArray(topCpu))
+                .put("topMemoryProcesses", JSONArray(topMemory))
                 .put("limitations", JSONArray()
                     .put("CPU proses dinyatakan sebagai persentase satu core dan dapat melebihi 100%.")
                     .put("RAM dan GPU merupakan metrik global perangkat; bukan atribusi per proses.")
