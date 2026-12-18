@@ -166,7 +166,7 @@ object DeviceTelemetryCollector {
             }
             val total = values.sum()
             val idle = (values.getOrNull(3) ?: 0L) + (values.getOrNull(4) ?: 0L)
-            total to idle
+            return total to idle
         }
         val first = sample()
         Thread.sleep(200)
@@ -213,16 +213,16 @@ object DeviceTelemetryCollector {
         if (!ShizukuHelper.isShizukuAvailable() || !ShizukuHelper.hasPermission()) return emptyList()
         val script = """
             for zone in /sys/class/thermal/thermal_zone*; do
-                [ -r "$zone/type" ] || continue
-                [ -r "$zone/temp" ] || continue
-                sensor_type=$(cat "$zone/type" 2>/dev/null)
-                sensor_value=$(cat "$zone/temp" 2>/dev/null)
-                case "$sensor_type" in
+                [ -r "${'$'}zone/type" ] || continue
+                [ -r "${'$'}zone/temp" ] || continue
+                sensor_type=$(cat "${'$'}zone/type" 2>/dev/null)
+                sensor_value=$(cat "${'$'}zone/temp" 2>/dev/null)
+                case "${'$'}sensor_type" in
                     *[Cc][Pp][Uu]*|*[Ss][Oo][Cc]*|*[Aa][Pp][Cc]*|*[Gg][Pp][Uu]*)
-                        case "$sensor_value" in
+                        case "${'$'}sensor_value" in
                             ''|*[!0-9-]*) continue ;;
                         esac
-                        printf 'SENSOR|%s|%s\n' "$sensor_type" "$sensor_value"
+                        printf 'SENSOR|%s|%s\n' "${'$'}sensor_type" "${'$'}sensor_value"
                         ;;
                 esac
             done
