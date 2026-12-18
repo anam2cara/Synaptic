@@ -190,11 +190,9 @@ class ToolExecutor(context: Context) {
         val snapshot = ProcessMonitorCollector.collect()
         if (!snapshot.isSuccess) return makeResult(false, snapshot.output, snapshot.output, 1)
         return try {
-            val combined = org.json.JSONObject()
-                .put("snapshot", org.json.JSONObject(snapshot.output))
-                .put("analysis", org.json.JSONObject(ProcessMonitorAnalyzer.analyze(snapshot.output)))
-                .toString(2)
-            makeResult(true, combined)
+            // Pass only the deterministic analysis to the LLM, not the full raw process dump.
+            val analysis = ProcessMonitorAnalyzer.analyze(snapshot.output)
+            makeResult(true, analysis)
         } catch (error: Exception) {
             makeResult(false, "Snapshot proses diterima tetapi gagal dianalisis: ${error.message}", error.stackTraceToString(), 1)
         }
@@ -205,12 +203,9 @@ class ToolExecutor(context: Context) {
         val snapshot = AppResourceCollector.collect(packageName)
         if (!snapshot.isSuccess) return makeResult(false, snapshot.output, snapshot.output, 1)
         return try {
+            // Keep measured metrics, classifications and recommendations compact for LLM context.
             val analysis = AppResourceAnalyzer.analyze(snapshot.output)
-            val combined = org.json.JSONObject()
-                .put("snapshot", org.json.JSONObject(snapshot.output))
-                .put("analysis", org.json.JSONObject(analysis.output))
-                .toString(2)
-            makeResult(analysis.isSuccess, combined, if (analysis.isSuccess) "" else analysis.output, if (analysis.isSuccess) 0 else 1)
+            makeResult(analysis.isSuccess, analysis.output, if (analysis.isSuccess) "" else analysis.output, if (analysis.isSuccess) 0 else 1)
         } catch (error: Exception) {
             makeResult(false, "Snapshot aplikasi diterima tetapi gagal dianalisis: ${error.message}", error.stackTraceToString(), 1)
         }
