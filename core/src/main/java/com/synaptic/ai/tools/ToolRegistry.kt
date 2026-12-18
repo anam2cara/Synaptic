@@ -38,13 +38,13 @@ object ToolRegistry {
             name = "device_info",
             description = "Ambil informasi perangkat terkini: CPU, RAM, baterai, penyimpanan, jaringan, status thermal, dan suhu CPU/GPU yang dapat dibaca.",
             permission = Permission.NONE,
-            directRoute = true
+            directRoute = false
         ),
         ToolDefinition(
             name = "process_monitor_snapshot",
             description = "Ambil snapshot seluruh proses Android melalui Shizuku dan tampilkan proses dengan penggunaan CPU/RSS tertinggi serta analisis resource perangkat.",
             permission = Permission.SHIZUKU,
-            directRoute = true
+            directRoute = false
         ),
         ToolDefinition(
             name = "app_resource_snapshot",
