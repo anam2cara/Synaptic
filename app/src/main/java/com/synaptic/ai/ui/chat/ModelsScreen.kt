@@ -56,10 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.synaptic.ai.AppPreferences
+import com.synaptic.ai.llm.LlmManager
 import com.synaptic.ai.ui.SynapticColors
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ModelsScreen(
@@ -283,9 +286,10 @@ fun ModelsScreen(
             model = model,
             preferences = prefs,
             onDismiss = { settingsModel = null },
-            onSave = { contextSize, useVulkan ->
+            onSave = { contextSize, useVulkan, gpuLayers ->
                 prefs.setModelContextSize(model.absolutePath, contextSize)
                 prefs.setModelUsesVulkan(model.absolutePath, useVulkan)
+                prefs.setModelGpuLayers(model.absolutePath, gpuLayers)
                 settingsModel = null
                 Toast.makeText(context, "Pengaturan diterapkan saat model dimuat berikutnya.", Toast.LENGTH_LONG).show()
             }
@@ -328,9 +332,18 @@ private fun ModelSettingsDialog(
     model: File,
     preferences: AppPreferences,
     onDismiss: () -> Unit,
-    onSave: (contextSize: Int, useVulkan: Boolean) -> Unit
+    onSave: (contextSize: Int, useVulkan: Boolean, gpuLayers: Int) -> Unit
 ) {
     val context = LocalContext.current
+    var maxGpuLayers by remember(model.absolutePath) { mutableIntStateOf(0) }
+    var metadataLoading by remember(model.absolutePath) { mutableStateOf(true) }
+    LaunchedEffect(model.absolutePath) {
+        metadataLoading = true
+        maxGpuLayers = withContext(Dispatchers.IO) {
+            LlmManager.getInstance().getModelLayerCount(model.absolutePath) ?: 0
+        }
+        metadataLoading = false
+    }
     val vulkanSupported = remember(context) {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
     }
@@ -341,6 +354,12 @@ private fun ModelSettingsDialog(
     }
     var useVulkan by remember(model.absolutePath) {
         mutableStateOf(preferences.modelUsesVulkan(model.absolutePath) && vulkanSupported)
+    }
+    var automaticGpuLayers by remember(model.absolutePath) {
+        mutableStateOf(preferences.modelGpuLayers(model.absolutePath) < 0)
+    }
+    var gpuLayers by remember(model.absolutePath) {
+        mutableIntStateOf(preferences.modelGpuLayers(model.absolutePath).coerceAtLeast(0))
     }
 
     AlertDialog(
@@ -363,6 +382,41 @@ private fun ModelSettingsDialog(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("Layer GPU", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            when {
+                                !vulkanSupported -> "Vulkan tidak tersedia pada perangkat."
+                                metadataLoading -> "Membaca jumlah layer model…"
+                                maxGpuLayers <= 0 -> "Metadata jumlah layer tidak tersedia."
+                                automaticGpuLayers -> "Otomatis sesuai ukuran model dan RAM."
+                                else -> "$gpuLayers dari $maxGpuLayers layer"
+                            },
+                            color = SynapticColors.Text3,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = automaticGpuLayers,
+                        onCheckedChange = { automaticGpuLayers = it },
+                        enabled = useVulkan && vulkanSupported && !metadataLoading && maxGpuLayers > 0
+                    )
+                }
+                if (!automaticGpuLayers && maxGpuLayers > 0) {
+                    Slider(
+                        value = gpuLayers.coerceIn(0, maxGpuLayers).toFloat(),
+                        onValueChange = { gpuLayers = it.toInt().coerceIn(0, maxGpuLayers) },
+                        valueRange = 0f..maxGpuLayers.toFloat(),
+                        steps = (maxGpuLayers - 1).coerceAtLeast(0),
+                        enabled = useVulkan && vulkanSupported
+                    )
+                    Text(
+                        "0 = CPU saja. Nilai lebih tinggi memindahkan lebih banyak layer ke GPU dan membutuhkan memori GPU lebih besar.",
+                        color = SynapticColors.Text3,
+                        fontSize = 11.sp
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("Ukuran konteks", fontWeight = FontWeight.SemiBold)
                         Text(if (automaticContext) "Otomatis" else "$contextSize token", color = SynapticColors.Text3, fontSize = 11.sp)
                     }
@@ -380,7 +434,17 @@ private fun ModelSettingsDialog(
                 Text("Perubahan berlaku ketika model dimuat ulang.", color = SynapticColors.Text3, fontSize = 11.sp)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(if (automaticContext) 0 else contextSize, useVulkan) }) { Text("Simpan") } },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        if (automaticContext) 0 else contextSize,
+                        useVulkan,
+                        if (automaticGpuLayers) -1 else gpuLayers.coerceIn(0, maxGpuLayers)
+                    )
+                }
+            ) { Text("Simpan") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 }
