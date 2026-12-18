@@ -58,7 +58,7 @@ object DeviceHistoryAnalyzer {
         }
 
         val timeline = JSONArray()
-        records.takeLast(24).forEach { record ->
+        records.takeLast(24).takeLast(8).forEach { record ->
             timeline.put(JSONObject()
                 .put("timestampEpochMs", record.timestampEpochMs)
                 .put("cpuPercent", record.cpuUsagePercent ?: JSONObject.NULL)
