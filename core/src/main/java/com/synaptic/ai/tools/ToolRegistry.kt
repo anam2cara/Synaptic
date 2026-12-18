@@ -5,12 +5,11 @@ package com.synaptic.ai.tools
  *
  * Fokus Synaptic:
  * - membaca tampilan Android
- * - menjalankan aksi/perintah Android
+ * - membaca layar dan informasi perangkat
+ * - memantau proses dan histori resource
+ * - membaca Logcat dengan scope terbatas
+ * - menjalankan tindakan sistem bernama jelas setelah konfirmasi
  * - menyimpan memori jangka panjang
- *
- * Tool monitoring, telemetry, backend-status,
- * database eksternal dan automation eksternal tidak lagi
- * menjadi bagian dari agent toolset.
  */
 object ToolRegistry {
 
