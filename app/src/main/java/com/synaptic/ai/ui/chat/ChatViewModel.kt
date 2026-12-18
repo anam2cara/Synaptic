@@ -145,7 +145,7 @@ private fun routeRequest(userMessage: String): RoutedRequest? {
                 text, "logcat", "log sistem", "log aplikasi", "log error", "log crash"
             )
         ) {
-            val scope = if (containsAny(text, "log synaptic", "log aplikasi synaptic")) "synaptic" else "system"
+            val scope = if (containsAny(text, "log sistem", "logcat sistem", "system log", "system-wide")) "system" else "synaptic"
             return RoutedRequest(
                 "logcat_snapshot",
                 JSONObject().put("scope", scope).put("maxLines", 500).toString()
@@ -203,7 +203,7 @@ private fun routeRequest(userMessage: String): RoutedRequest? {
         val sections = mutableListOf<String>()
 
         if (containsAny(text, "penggunaan cpu", "core cpu", "inti cpu",
-                "cpu", "prosesor", "processor")) {
+                "cpu", "prosesor", "processor", "gpu", "thermal", "suhu", "temperatur", "panas")) {
             sections.add("cpu")
         }
 
