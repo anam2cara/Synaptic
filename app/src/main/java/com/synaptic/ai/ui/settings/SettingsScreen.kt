@@ -52,7 +52,7 @@ fun SettingsScreen() {
         Section("KEAMANAN & SISTEM") {
             SettingToggle(
                 "Konfirmasi Eksekusi",
-                "Minta izin sebelum menjalankan perintah shell otomatis",
+                "Minta konfirmasi sebelum AI menjalankan tool; tindakan sensitif selalu meminta persetujuan.",
                 confirmExec,
                 onCheckedChange = { confirmExec = it; prefs.isConfirmBeforeExec = it }
             )
